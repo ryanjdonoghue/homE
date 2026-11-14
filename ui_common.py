@@ -1,5 +1,7 @@
 """Helpers shared by the planner and money-view pages."""
 
+import logging
+
 import altair as alt
 import pandas as pd
 import streamlit as st
@@ -82,3 +84,122 @@ def load_curve_chart(baseline_curve: list[float], modified_curve: list[float], m
         )
     )
     st.altair_chart(chart, width="stretch")
+
+
+# ---------------------------------------------------------------------------------------------
+# Grid demand state (live -> cached -> simulated) shared by the planner and the conserve page.
+
+OKABE_ITO_BLUE, OKABE_ITO_SKY, OKABE_ITO_ORANGE, OKABE_ITO_VERMILLION = "#0072B2", "#56B4E9", "#E69F00", "#D55E00"
+
+SOURCE_BADGES = {
+    "live": ("Live data", "PJM demand from the EIA, weather from Open-Meteo."),
+    "cached": ("Cached data", "Live data was unavailable, so this is the most recent saved copy."),
+    "simulated": ("SIMULATED data", "Live data was unavailable, so demand is a statistical simulation fitted to PJM history."),
+}
+
+
+@st.cache_resource
+def cached_forecaster():
+    from forecast.service import get_default_forecaster
+
+    return get_default_forecaster()
+
+
+@st.cache_data(ttl=600, show_spinner="Loading grid demand...")
+def _grid_state_cached():
+    from demand.providers import get_provider
+    from grid_state import build_grid_state
+
+    return build_grid_state(get_provider(), cached_forecaster())
+
+
+def cached_grid_state():
+    """GridState for PJM, or None if even the simulator/forecaster can't run.
+
+    Failures are not cached (st.cache_data would otherwise pin None for the whole TTL) and are logged.
+    """
+    try:
+        return _grid_state_cached()
+    except Exception:  # noqa: BLE001 - the app must keep working with the static price table
+        logging.getLogger(__name__).exception("grid state failed to build")
+        return None
+
+
+def render_html(html: str, height: int) -> None:
+    """Show a self-contained HTML document (our own generated markup, never user input)."""
+    if hasattr(st, "iframe"):
+        st.iframe(html, height=height)
+    else:
+        import streamlit.components.v1 as components
+
+        components.html(html, height=height)
+
+
+def source_badge(state) -> None:
+    """Visible data-source indicator. Text, not just color, so it is not color-dependent."""
+    label, detail = SOURCE_BADGES[state.source]
+    icon = {"live": "●", "cached": "◐", "simulated": "▲"}[state.source]
+    message = f"{icon} **{label}.** {detail}"
+    if state.note:
+        message += f" ({state.note})"
+    (st.warning if state.source != "live" else st.caption)(message)
+
+
+def stress_chart(state, hours_each_side: int | None = None) -> None:
+    """Observed demand and forecast with its uncertainty band; strained hours are marked."""
+    from demand.types import REGIONS
+
+    tz = REGIONS[state.region].timezone
+
+    def local(index):
+        return index.tz_convert(tz).tz_localize(None)
+
+    fc = state.forecast.to_frame()
+    if hours_each_side is not None:
+        fc = fc.iloc[:hours_each_side]
+    fc = fc.assign(time=local(fc.index), gw=lambda d: d["point"] / 1000, lo=lambda d: d["lower"] / 1000, hi=lambda d: d["upper"] / 1000)
+    obs = state.observed.loc[state.observed.index >= state.now - pd.Timedelta(hours=hours_each_side or 24)]
+    obs = pd.DataFrame({"time": local(obs.index), "gw": obs.to_numpy() / 1000})
+    elevated, strained = (t / 1000 for t in state.thresholds)
+    strained_hours = fc[fc["point"] >= state.thresholds[1]].assign(top=strained * 1.15, bottom=0)
+
+    x = alt.X("time:T", title="Local time", axis=alt.Axis(format="%-I %p"))
+    y = alt.Y("gw:Q", title="Demand (GW)", scale=alt.Scale(zero=False))
+    band = alt.Chart(fc).mark_area(opacity=0.25, color=OKABE_ITO_SKY).encode(
+        x=x, y=alt.Y("lo:Q", scale=alt.Scale(zero=False)), y2="hi:Q"
+    )
+    forecast_line = alt.Chart(fc).mark_line(strokeWidth=2.5, color=OKABE_ITO_BLUE).encode(
+        x=x, y=y, tooltip=[alt.Tooltip("time:T", title="Time"), alt.Tooltip("gw:Q", title="Forecast GW", format=".1f"),
+                           alt.Tooltip("lo:Q", title="Low GW", format=".1f"), alt.Tooltip("hi:Q", title="High GW", format=".1f")]
+    )
+    observed_line = alt.Chart(obs).mark_line(strokeWidth=2.5, color="#000000", strokeDash=[5, 3]).encode(
+        x=x, y=y, tooltip=[alt.Tooltip("time:T", title="Time"), alt.Tooltip("gw:Q", title="Observed GW", format=".1f")]
+    )
+    rules = alt.Chart(pd.DataFrame({"gw": [elevated, strained], "label": ["Elevated", "Strained"]})).mark_rule(
+        strokeDash=[2, 4], color=OKABE_ITO_VERMILLION
+    ).encode(y="gw:Q")
+    labels = alt.Chart(pd.DataFrame({"gw": [elevated, strained], "label": ["Elevated above", "Strained above"]})).mark_text(
+        align="left", dx=4, dy=-6, color=OKABE_ITO_VERMILLION
+    ).encode(y="gw:Q", text="label:N", x=alt.value(4))
+    layers = [band, forecast_line, observed_line, rules, labels]
+    if len(strained_hours):
+        layers.insert(0, alt.Chart(strained_hours).mark_bar(opacity=0.12, color=OKABE_ITO_VERMILLION, size=14).encode(x="time:T", y="top:Q", y2="bottom:Q"))
+    st.altair_chart(alt.layer(*layers).properties(height=320), width="stretch")
+    st.caption(
+        "Solid blue: forecast, with the shaded 90% band. Dashed black: observed. "
+        "Dotted horizontal lines: this season's 'elevated' (75th percentile) and 'strained' (90th) demand."
+    )
+
+
+def carbon_curve_for(state, region: str = "PJM") -> tuple[list[float] | None, bool]:
+    """(24-hour lb CO2/kWh curve, is_fallback). Live fuel mix when available, otherwise an
+    illustrative demand-shaped curve, otherwise (None, False)."""
+    from demand.pricing import fallback_carbon_curve
+    from impact import hourly_carbon_intensity
+
+    try:
+        return hourly_carbon_intensity(cached_hourly_grid_mix(region)["by_hour"]), False
+    except RuntimeError:
+        if state is not None:
+            return fallback_carbon_curve(state.demand_by_hour), True
+        return None, False

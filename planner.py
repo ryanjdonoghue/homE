@@ -13,13 +13,16 @@ from narrate import narrate_change
 from optimize import optimization_options
 from ui_common import (
     apply_windows,
+    carbon_curve_for,
     cached_grid_mix,
+    cached_grid_state,
     cached_hourly_grid_mix,
     format_hour_ampm,
     format_hour_range,
     format_windows,
     impact_metric,
     load_curve_chart,
+    source_badge,
 )
 from units import ENERGY_UNITS, POWER_UNITS, WORKED_EXAMPLE
 
@@ -39,6 +42,13 @@ try:
 except RuntimeError as exc:
     st.error(str(exc))
 
+# Price curve shaped by forecast grid demand; the fixed illustrative table is the fallback.
+grid_state = cached_grid_state()
+rates = grid_state.rates if grid_state is not None else RATE_USD_PER_KWH
+if grid_state is not None:
+    source_badge(grid_state)
+    st.caption("Prices below are illustrative, but the expensive hours follow today's forecast demand.")
+
 st.subheader("Shift a home asset's schedule")
 change_names = [change.name for change in CHANGES]
 selected_name = st.selectbox("Asset to reschedule", change_names)
@@ -55,12 +65,15 @@ try:
     carbon_curve = hourly_carbon_intensity(cached_hourly_grid_mix()["by_hour"])
 except RuntimeError as exc:
     grid_error = str(exc)
+    if grid_state is not None:  # keep the optimizer usable offline, with a clearly labeled stand-in
+        carbon_curve, _ = carbon_curve_for(grid_state)
+        st.warning("Grid fuel-mix data is unavailable, so CO2 figures use an illustrative curve that rises with demand.")
 
 options = []
 if carbon_curve is not None:
-    options = optimization_options(baseline, selected_change, carbon_curve)
+    options = optimization_options(baseline, selected_change, carbon_curve, rates)
     avg_intensity = sum(carbon_curve) / len(carbon_curve)
-    avg_rate = sum(RATE_USD_PER_KWH) / len(RATE_USD_PER_KWH)
+    avg_rate = sum(rates) / len(rates)
 
     st.markdown("**Don't want to try every option? Let the app find the best schedule.**")
     st.caption(OPTIMIZE_HELP)
@@ -130,7 +143,7 @@ if carbon_curve is None:
 else:
     asset_baseline = selected_change.asset_curve(baseline)
     asset_modified = selected_change.asset_curve(modified)
-    money = financial_impact(asset_baseline, asset_modified)
+    money = financial_impact(asset_baseline, asset_modified, rates)
     co2 = environmental_impact(asset_baseline, asset_modified, carbon_curve)
 
     col1, col2 = st.columns(2)

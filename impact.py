@@ -44,10 +44,15 @@ def hourly_carbon_intensity(mix_by_hour: dict) -> list[float]:
     return [_carbon_intensity_lb_per_kwh(mix_by_hour.get(hour, {})) for hour in range(24)]
 
 
-def financial_impact(baseline_kwh_by_hour: list[float], modified_kwh_by_hour: list[float]) -> dict:
-    """Dollar cost of each schedule under the illustrative TOU rate, and the savings."""
-    baseline_cost = sum(kwh * rate for kwh, rate in zip(baseline_kwh_by_hour, RATE_USD_PER_KWH))
-    modified_cost = sum(kwh * rate for kwh, rate in zip(modified_kwh_by_hour, RATE_USD_PER_KWH))
+def financial_impact(
+    baseline_kwh_by_hour: list[float],
+    modified_kwh_by_hour: list[float],
+    rates: list[float] = RATE_USD_PER_KWH,
+) -> dict:
+    """Dollar cost of each schedule under an hourly rate curve (default: the illustrative TOU
+    table; the app passes a curve shaped by forecast demand, see demand/pricing.py), and the savings."""
+    baseline_cost = sum(kwh * rate for kwh, rate in zip(baseline_kwh_by_hour, rates))
+    modified_cost = sum(kwh * rate for kwh, rate in zip(modified_kwh_by_hour, rates))
     return {
         "baseline_cost_usd": baseline_cost,
         "modified_cost_usd": modified_cost,

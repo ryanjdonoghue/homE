@@ -3,5 +3,8 @@ anthropic
 requests
 python-dotenv
 pandas
+numpy
+scipy
+scikit-learn
 altair
 pytest

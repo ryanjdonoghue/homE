@@ -1,4 +1,4 @@
-"""Demand providers: live (EIA + Open-Meteo), simulated, and a fallback chain.
+"""Demand providers: live (EIA + Open-Meteo) with a short-lived disk cache in front of it.
 
 Sources, checked against their docs/live responses on 2026-11-03:
 - EIA Open Data v2, route ``electricity/rto/region-data``: hourly demand (type ``D``) and
@@ -233,44 +233,20 @@ class LiveProvider:
         return DemandSeries(data, region, "live", now.to_pydatetime())
 
 
-class SimulatedProvider:
-    """Fitted-seasonal simulator behind the provider interface (works offline)."""
-
-    name = "simulated"
-
-    def __init__(self, seed: int | None = None) -> None:
-        self._seed = seed
-
-    def get_series(self, region: str, start: pd.Timestamp, end: pd.Timestamp) -> DemandSeries:
-        from demand.simulator import get_simulator  # lazy: fitting reads the history snapshot
-
-        _check_utc(start, end)
-        _region(region)
-        sim = get_simulator()
-        # Seed from the window start by default so repeated page loads show the same "day".
-        seed = self._seed if self._seed is not None else int(start.floor("D").timestamp()) % (2**31)
-        data = sim.simulate(start, end, seed=seed)
-        return DemandSeries(
-            data, region, "simulated", datetime.now(timezone.utc), note="Statistical simulation, not measured data"
-        )
-
-
 class ResilientProvider:
-    """live (fresh cache within TTL) -> stale cache -> simulated. Never raises for data reasons."""
+    """fresh cache within TTL -> live -> stale cache. Raises ProviderError if none of them can supply data."""
 
     name = "resilient"
 
     def __init__(
         self,
         live: DemandProvider | None = None,
-        simulated: DemandProvider | None = None,
         cache: DiskCache | None = None,
         ttl_s: int = 600,
         max_stale_s: int = 24 * 3600,
         now: Callable[[], datetime] | None = None,
     ) -> None:
         self.live = live or LiveProvider()
-        self.simulated = simulated or SimulatedProvider()
         self.cache = cache or DiskCache()
         self.ttl_s = ttl_s
         self.max_stale_s = max_stale_s
@@ -304,9 +280,7 @@ class ResilientProvider:
         if stale is not None:
             stale.note = f"{reason}; showing cached data"
             return stale
-        series = self.simulated.get_series(region, start, end)
-        series.note = f"{reason}; showing simulated data"
-        return series
+        raise ProviderError(f"{reason}; no recent cached data to fall back on")
 
 
 def _region(code: str) -> Region:

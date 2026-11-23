@@ -14,7 +14,7 @@ import numpy as np
 import pandas as pd
 
 from demand.features import local_calendar
-from impact import RATE_USD_PER_KWH
+from core.impact import RATE_USD_PER_KWH
 
 
 def hourly_profile(point_mw: pd.Series, tz: str) -> list[float]:

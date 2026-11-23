@@ -1,4 +1,4 @@
-"""Calendar and temperature features shared by the simulator and the forecasters.
+"""Calendar and temperature features shared by the forecasters.
 
 The regression design follows the standard short-term load forecasting recipe: a
 hour-of-day x day-type profile, a smooth seasonal term, and piecewise-linear

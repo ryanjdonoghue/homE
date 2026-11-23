@@ -23,7 +23,7 @@ assumption chosen because RTO-wide load responds to RTO-wide weather; it is not 
 load-weighted. Zonal (NJ-only) demand is not modelled.
 
 **Training snapshot.** `demand/history/pjm_hourly.csv` (2019-01-01 to 2026-10-27, UTC) is committed so
-the app, simulator and tests work offline. Regenerate with `python scripts/download_history.py`.
+the forecasters and tests work offline. Regenerate with `python scripts/download_history.py`.
 EIA values outside 40-190 GW or isolated one-hour spikes (>15% from the average of neighbors) are
 blanked as data errors (138 of 68,568 hours); the raw feed contained values near 2 billion MW.
 
@@ -81,39 +81,13 @@ How to read this honestly:
 5. The training period includes 2020 (pandemic demand shift) without special handling.
 6. No hyper-parameter search was done; defaults were chosen once and not tuned on the test set.
 
-## 3. Real-time layer and simulator
+## 3. Real-time layer
 
-`demand/providers.py`: `LiveProvider` (EIA + Open-Meteo) -> disk cache (10-minute freshness; stale copies
-up to 24 h are used if live fails) -> `SimulatedProvider`. The UI shows a visible badge for
-live / cached / SIMULATED. Network failures, a missing key, and parse errors all degrade rather than
-crash (tested with the network mocked, `tests/test_providers.py`).
-
-### Simulator (`demand/simulator.py`)
-
-* Temperature = harmonic climatology (annual x diurnal) + seasonally scaled AR(1) anomaly + occasional
-  heat waves (June-August) and cold snaps (December-February).
-* Log demand = the fitted calendar x temperature regression above + AR(1) residual + occasional
-  evening-ramp events (+3-7% load, 17:00-21:00 local, ~4% of days).
-* Fitted from history: regression coefficients, AR(1) coefficients and variances, temperature
-  climatology and seasonal anomaly spread. **Assumed, not fitted:** event frequencies and sizes
-  (`EVENT_PARAMS`).
-
-### Validation vs. history (`scripts/validate_simulator.py`, `tests/test_simulator_stats.py`)
-
-Four simulated years (seed 7) compared with the matching historical window:
-
-| Statistic | Historical | Simulated |
-| --- | --- | --- |
-| Mean demand (MW) | 90,595 | 90,808 (0.24% off) |
-| Mean daily peak/valley ratio | 1.330 | 1.328 |
-| Autocorrelation, lag 1 h / 24 h / 168 h | 0.982 / 0.911 / 0.770 | 0.976 / 0.870 / 0.723 |
-| Seasonal daily-profile RMSE (relative to the seasonal mean) | | summer 2.2%, winter 1.5%, shoulder 0.8% |
-| Quantiles 1% / 10% / 50% / 90% / 99% / 99.9% (MW) | 64.5k / 72.0k / 88.0k / 111.9k / 136.4k / 145.8k | 64.6k / 73.0k / 88.0k / 112.3k / 139.3k / 160.2k |
-
-Weaknesses: (a) **in-sample** (the simulator is fitted on the same history, so this checks
-internal consistency, not out-of-sample skill); (b) the single AR(1) term under-represents
-24 h and weekly memory; (c) the extreme upper tail is about 10% too high at the 99.9th percentile
-(the 99th is within 2%). The tests assert these tolerances so regressions are caught.
+`demand/providers.py`: `LiveProvider` (EIA + Open-Meteo), with a disk cache in front of it (10-minute
+freshness; stale copies up to 24 h are used if live fails). If live data and the cache are both
+unavailable, `ResilientProvider` raises `ProviderError` and the pages show an error or fall back to the
+static price table. The app never invents demand. The UI badge reads "Live" or "Cached"
+(`tests/test_providers.py`, network mocked).
 
 ## 4. From demand to the app's price and stress signals
 
@@ -157,7 +131,7 @@ before formal use.
 * Vovk, V., Gammerman, A. & Shafer, G. (2005). *Algorithmic Learning in a Random World*. Springer.
 * Hersbach, H. et al. (2020). The ERA5 global reanalysis. *Quarterly Journal of the Royal Meteorological Society* 146, 1999-2049. (*verify* pages.)
 * Siler-Evans, K., Azevedo, I. L. & Morgan, M. G. (2012). Marginal emissions factors for the U.S. electricity system. *Environmental Science & Technology* 46(9), 4742-4748. (*verify* pages; cited as background for why average intensity is not marginal.)
-* California ISO, "What the duck curve tells us about managing a green grid" (fact sheet, c. 2016): background on net load and evening ramps. (*verify* title/year; not directly implemented. The simulator's evening-ramp events are a loose analogue only.)
+* California ISO, "What the duck curve tells us about managing a green grid" (fact sheet, c. 2016): background on net load and evening ramps. (*verify* title/year; not directly implemented.)
 * Okabe, M. & Ito, K. (2008). Color Universal Design (CUD): how to make figures and presentations that are friendly to colorblind people. (*verify* current URL.)
 * Hyndman, R. J. & Athanasopoulos, G., *Forecasting: Principles and Practice* (OTexts): time-series evaluation practice.
 
@@ -172,7 +146,7 @@ EIA Today in Energy [id=1710](https://www.eia.gov/todayinenergy/detail.php?id=17
 2. The uncertainty band under-covers during a period of load growth; recalibrate regularly.
 3. RTO-level PJM only; weather points are equal-weighted, not load-weighted; no zonal NJ demand.
 4. Prices are illustrative and carbon is average, not marginal; money and CO2 are modelled, not metered.
-5. The simulator is validated in-sample; its extreme tail is about 10% high; event parameters are assumptions.
+5. The app depends on live EIA and Open-Meteo data; if both are unreachable (and no recent cache exists) it shows an error rather than substitute data.
 6. Training data begins in 2019 and spans the 2020 anomaly without adjustment.
 7. EIA data is occasionally revised or erroneous; the cleaning rule is heuristic.
 8. `st.cache_data` (10 min) is "real-time" only at that granularity; EIA publishes hourly with a delay.

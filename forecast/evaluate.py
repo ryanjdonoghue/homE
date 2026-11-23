@@ -15,7 +15,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-from demand.simulator import load_history
+from demand.history import load_history
 from forecast.base import DemandForecaster
 from forecast.baseline import RegressionForecaster
 from forecast.gbm import GradientBoostingForecaster

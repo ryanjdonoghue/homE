@@ -1,4 +1,4 @@
-"""Download the PJM hourly demand + weather snapshot used for training and the simulator.
+"""Download the PJM hourly demand + weather snapshot used to train the forecasters.
 
 Writes demand/history/pjm_hourly.csv (UTC). Run: python scripts/download_history.py
 Needs EIA_API_KEY in .env. Open-Meteo needs no key.

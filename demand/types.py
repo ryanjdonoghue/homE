@@ -6,7 +6,7 @@ from typing import Literal, Protocol
 
 import pandas as pd
 
-Source = Literal["live", "cached", "simulated"]
+Source = Literal["live", "cached"]
 
 
 class ProviderError(RuntimeError):

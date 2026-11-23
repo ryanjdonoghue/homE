@@ -33,7 +33,7 @@ class Forecast:
     upper: pd.Series
     model: str
     level: float
-    source: str  # source of the input data ("live" | "cached" | "simulated")
+    source: str  # source of the input data ("live" | "cached")
 
     def to_frame(self) -> pd.DataFrame:
         return pd.DataFrame({"point": self.point, "lower": self.lower, "upper": self.upper})

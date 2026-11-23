@@ -12,7 +12,7 @@ load_dotenv()
 
 EIA_API_KEY = os.environ.get("EIA_API_KEY")
 BASE_URL = "https://api.eia.gov/v2/electricity/rto/fuel-type-data/data/"
-CACHE_PATH = Path(__file__).parent / "grid_mix_cache.json"
+CACHE_PATH = Path(__file__).resolve().parents[1] / "grid_mix_cache.json"
 
 FUEL_TYPE_NAMES = {
     "COL": "Coal",
@@ -27,6 +27,10 @@ FUEL_TYPE_NAMES = {
     "PS": "Pumped Storage",
     "OTH": "Other",
     "UNK": "Unknown",
+    "SNB": "Solar + battery",
+    "WNB": "Wind + battery",
+    "OES": "Other storage",
+    "UES": "Unknown storage",
 }
 
 

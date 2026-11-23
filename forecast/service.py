@@ -6,7 +6,7 @@ from functools import lru_cache
 
 import pandas as pd
 
-from demand.simulator import load_history
+from demand.history import load_history
 from forecast.base import HISTORY_LOOKBACK_HOURS, DemandForecaster
 from forecast.gbm import GradientBoostingForecaster
 

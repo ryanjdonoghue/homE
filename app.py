@@ -2,13 +2,16 @@
 
 import streamlit as st
 
-st.set_page_config(page_title="Flipping the Switch")
+from ui.theme import inject_theme
+
+st.set_page_config(page_title="Flipping the Switch", layout="wide")
+inject_theme()
 
 pages = st.navigation(
     [
-        st.Page("planner.py", title="Plan your home", default=True),
-        st.Page("conserve.py", title="Follow the electron"),
-        st.Page("money_view.py", title="The money view"),
+        st.Page("app_pages/planner.py", title="Plan your home", default=True),
+        st.Page("app_pages/conserve.py", title="Follow the electron"),
+        st.Page("app_pages/money_view.py", title="The money view"),
     ]
 )
 pages.run()

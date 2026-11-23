@@ -6,10 +6,22 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-from grid_data import get_grid_mix, get_hourly_grid_mix
+from core.grid_data import get_grid_mix, get_hourly_grid_mix
+from core.home_changes import CHANGES
+from ui import components
+from ui.theme import DATA_NAIVE, DATA_YOURS, PLAN
 
-STATUS_CRITICAL = "#d03b3b"  # naive schedule: the problem being fixed
-STATUS_GOOD = "#0ca30c"  # your schedule: the chosen fix
+NAIVE_DASH, YOURS_DASH = [6, 4], [1, 0]  # naive is dashed, yours solid: distinguishable without color
+
+
+# The order a visitor walks through the house: in from the driveway, through the living spaces, to the utility room.
+HOUSE_WALK = [("Driveway", "EV charging"), ("Living spaces", "Lighting"), ("Utility room", "Water heater")]
+
+
+def house_walk():
+    """(room label, ScheduleChange) pairs in walking order."""
+    by_name = {change.name: change for change in CHANGES}
+    return [(room, by_name[name]) for room, name in HOUSE_WALK]
 
 
 def format_hour_ampm(hour: int) -> str:
@@ -53,8 +65,13 @@ cached_grid_mix = st.cache_data(ttl=600)(get_grid_mix)
 cached_hourly_grid_mix = st.cache_data(ttl=600)(get_hourly_grid_mix)
 
 
-def load_curve_chart(baseline_curve: list[float], modified_curve: list[float], modified_label: str = "Your schedule") -> None:
-    """Line chart of household kW by hour: naive schedule vs a modified one."""
+def load_curve_chart(
+    baseline_curve: list[float],
+    modified_curve: list[float],
+    modified_label: str = "Your schedule",
+    y_title: str = "Household load (kW)",
+) -> None:
+    """Line chart of kW by hour: naive schedule vs a modified one."""
     chart_data = pd.DataFrame(
         {
             "hour": list(range(24)) * 2,
@@ -64,7 +81,7 @@ def load_curve_chart(baseline_curve: list[float], modified_curve: list[float], m
     )
     chart = (
         alt.Chart(chart_data)
-        .mark_line(strokeWidth=2)
+        .mark_line(strokeWidth=2.5)
         .encode(
             x=alt.X(
                 "hour:Q",
@@ -74,11 +91,16 @@ def load_curve_chart(baseline_curve: list[float], modified_curve: list[float], m
                     "datum.value == 12 ? '12 PM' : (datum.value - 12) + ' PM'"
                 )),
             ),
-            y=alt.Y("kw:Q", title="Household load (kW)"),
+            y=alt.Y("kw:Q", title=y_title),
             color=alt.Color(
                 "schedule:N",
                 title="Schedule",
-                scale=alt.Scale(domain=["Naive schedule", modified_label], range=[STATUS_CRITICAL, STATUS_GOOD]),
+                scale=alt.Scale(domain=["Naive schedule", modified_label], range=[DATA_NAIVE, DATA_YOURS]),
+            ),
+            strokeDash=alt.StrokeDash(
+                "schedule:N",
+                title="Schedule",
+                scale=alt.Scale(domain=["Naive schedule", modified_label], range=[NAIVE_DASH, YOURS_DASH]),
             ),
             tooltip=[alt.Tooltip("schedule:N"), alt.Tooltip("hour:Q", title="Hour"), alt.Tooltip("kw:Q", title="kW", format=".2f")],
         )
@@ -87,14 +109,13 @@ def load_curve_chart(baseline_curve: list[float], modified_curve: list[float], m
 
 
 # ---------------------------------------------------------------------------------------------
-# Grid demand state (live -> cached -> simulated) shared by the planner and the conserve page.
+# Grid demand state (live, or the most recent cached copy) shared by the planner and the conserve page.
 
 OKABE_ITO_BLUE, OKABE_ITO_SKY, OKABE_ITO_ORANGE, OKABE_ITO_VERMILLION = "#0072B2", "#56B4E9", "#E69F00", "#D55E00"
 
 SOURCE_BADGES = {
     "live": ("Live data", "PJM demand from the EIA, weather from Open-Meteo."),
     "cached": ("Cached data", "Live data was unavailable, so this is the most recent saved copy."),
-    "simulated": ("SIMULATED data", "Live data was unavailable, so demand is a statistical simulation fitted to PJM history."),
 }
 
 
@@ -108,13 +129,13 @@ def cached_forecaster():
 @st.cache_data(ttl=600, show_spinner="Loading grid demand...")
 def _grid_state_cached():
     from demand.providers import get_provider
-    from grid_state import build_grid_state
+    from core.grid_state import build_grid_state
 
     return build_grid_state(get_provider(), cached_forecaster())
 
 
 def cached_grid_state():
-    """GridState for PJM, or None if even the simulator/forecaster can't run.
+    """GridState for PJM, or None if live data and the forecaster can't produce one.
 
     Failures are not cached (st.cache_data would otherwise pin None for the whole TTL) and are logged.
     """
@@ -136,13 +157,9 @@ def render_html(html: str, height: int) -> None:
 
 
 def source_badge(state) -> None:
-    """Visible data-source indicator. Text, not just color, so it is not color-dependent."""
+    """Visible data-source indicator. Text and glyph, not just color, so it is not color-dependent."""
     label, detail = SOURCE_BADGES[state.source]
-    icon = {"live": "●", "cached": "◐", "simulated": "▲"}[state.source]
-    message = f"{icon} **{label}.** {detail}"
-    if state.note:
-        message += f" ({state.note})"
-    (st.warning if state.source != "live" else st.caption)(message)
+    components.source_badge(state.source, label, detail, state.note)
 
 
 def stress_chart(state, hours_each_side: int | None = None) -> None:
@@ -172,7 +189,7 @@ def stress_chart(state, hours_each_side: int | None = None) -> None:
         x=x, y=y, tooltip=[alt.Tooltip("time:T", title="Time"), alt.Tooltip("gw:Q", title="Forecast GW", format=".1f"),
                            alt.Tooltip("lo:Q", title="Low GW", format=".1f"), alt.Tooltip("hi:Q", title="High GW", format=".1f")]
     )
-    observed_line = alt.Chart(obs).mark_line(strokeWidth=2.5, color="#000000", strokeDash=[5, 3]).encode(
+    observed_line = alt.Chart(obs).mark_line(strokeWidth=2.5, color=PLAN.ink, strokeDash=[5, 3]).encode(
         x=x, y=y, tooltip=[alt.Tooltip("time:T", title="Time"), alt.Tooltip("gw:Q", title="Observed GW", format=".1f")]
     )
     rules = alt.Chart(pd.DataFrame({"gw": [elevated, strained], "label": ["Elevated", "Strained"]})).mark_rule(
@@ -195,7 +212,7 @@ def carbon_curve_for(state, region: str = "PJM") -> tuple[list[float] | None, bo
     """(24-hour lb CO2/kWh curve, is_fallback). Live fuel mix when available, otherwise an
     illustrative demand-shaped curve, otherwise (None, False)."""
     from demand.pricing import fallback_carbon_curve
-    from impact import hourly_carbon_intensity
+    from core.impact import hourly_carbon_intensity
 
     try:
         return hourly_carbon_intensity(cached_hourly_grid_mix(region)["by_hour"]), False

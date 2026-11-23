@@ -12,7 +12,7 @@ import pandas as pd
 
 from demand.pricing import hourly_profile, rate_curve_from_demand
 from demand.providers import DemandProvider
-from demand.simulator import load_history
+from demand.history import load_history
 from demand.stress import seasonal_thresholds, stress_fraction, stress_level
 from demand.types import REGIONS
 from forecast.base import HISTORY_LOOKBACK_HOURS, DemandForecaster, Forecast
@@ -25,7 +25,7 @@ LOOKBACK_CHART_HOURS = 24
 class GridState:
     region: str
     now: pd.Timestamp  # UTC, floored to the hour
-    source: str  # live | cached | simulated
+    source: str  # live | cached
     note: str
     observed: pd.Series  # recent observed demand (MW), UTC index, up to `now`
     forecast: Forecast  # next HORIZON_HOURS from `now`

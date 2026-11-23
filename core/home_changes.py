@@ -13,7 +13,7 @@ is out at work during the day — so each can be rescheduled on its own.
 from copy import deepcopy
 from dataclasses import dataclass
 
-from load_model import HOURS_IN_DAY, Household
+from core.load_model import HOURS_IN_DAY, Household
 
 
 MORNING = (0, 12)

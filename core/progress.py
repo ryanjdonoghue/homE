@@ -11,7 +11,7 @@ from dataclasses import asdict, dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
-PROGRESS_PATH = Path(__file__).parent / "progress.json"
+PROGRESS_PATH = Path(__file__).resolve().parents[1] / "progress.json"
 DEFAULT_DAILY_GOAL_KWH = 1.5  # kWh moved out of the evening peak per day; adjustable in the UI
 
 

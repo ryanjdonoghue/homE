@@ -38,6 +38,13 @@ FUEL_COLORS = {
 }
 MIN_DOTS, MAX_DOTS = 2, 9
 
+# Plain-language copy for each stage of the journey, shared by the HTML diagram and the page sections.
+TRANSMISSION_TEXT = (
+    "High-voltage lines carry power long distances. Some energy is lost as heat (about 5% of all U.S. electricity, EIA)."
+)
+SUBSTATION_TEXT = "Transformers step the voltage down so it is safe for neighborhood lines."
+DISTRIBUTION_TEXT = "Local lines and poles deliver it street by street."
+
 
 @dataclass(frozen=True)
 class ElectronState:
@@ -46,7 +53,7 @@ class ElectronState:
     fraction: float  # 0..1 position toward the strained threshold
     mix_mwh: dict[str, float]  # fuel code -> MWh in the latest hour (may be empty)
     home_kw: float  # household load right now
-    source: str  # live | cached | simulated
+    source: str  # live | cached
 
 
 def dot_count(fraction: float) -> int:
@@ -97,15 +104,14 @@ def electron_html(state: ElectronState) -> str:
     ) or "<li>Fuel mix unavailable</li>"
     peaker_text = "Peaker plants: running" if peaker_on else "Peaker plants: standby"
     gw = state.demand_mw / 1000.0
-    source_note = "simulated data" if state.source == "simulated" else f"{state.source} data"
+    source_note = f"{state.source} data"
 
     stages = [
         ("Generation", "&#9889;", f'<ul class="fuels">{fuel_rows}</ul>'
          f'<div class="chip {"on" if peaker_on else ""}"><span class="spin" aria-hidden="true">&#9881;</span> {peaker_text}</div>'),
-        ("Transmission", "&#127970;", "High-voltage lines carry power long distances. Some energy is lost as heat "
-         "(about 5% of all U.S. electricity, EIA)."),
-        ("Substation", "&#128268;", "Transformers step the voltage down so it is safe for neighborhood lines."),
-        ("Distribution", "&#128679;", "Local lines and poles deliver it street by street."),
+        ("Transmission", "&#127970;", TRANSMISSION_TEXT),
+        ("Substation", "&#128268;", SUBSTATION_TEXT),
+        ("Distribution", "&#128679;", DISTRIBUTION_TEXT),
         ("Your home", "&#127968;", f"Your household load right now: <b>{state.home_kw:.1f} kW</b>."),
     ]
     parts = []

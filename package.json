@@ -1,0 +1,11 @@
+{
+  "name": "home-styles",
+  "private": true,
+  "description": "Build step for ui/styles/tailwind.css only. The app itself is pure Python; the compiled CSS is committed.",
+  "scripts": {
+    "build:css": "tailwindcss -c tailwind.config.js -i ui/styles/tailwind.input.css -o ui/styles/tailwind.css --minify"
+  },
+  "devDependencies": {
+    "tailwindcss": "3.4.19"
+  }
+}

@@ -1,0 +1,4 @@
+/* Base emits only the --tw-* variable defaults that utilities like rotate need (Preflight is off in
+   tailwind.config.js, so there is no reset). Then utilities. */
+@tailwind base;
+@tailwind utilities;

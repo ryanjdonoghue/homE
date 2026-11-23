@@ -7,3 +7,4 @@ grid_mix_cache.json
 .venv/
 .cache/
 progress.json
+node_modules/

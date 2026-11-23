@@ -1,0 +1,32 @@
+# Mirrors ui/theme.py (PLAN palette, fonts, type scale). tests/test_theme.py fails if they drift.
+# Run `streamlit run app.py` from the repo root so this file is picked up.
+
+[client]
+toolbarMode = "minimal"
+
+[theme]
+base = "light"
+primaryColor = "#4F6F3A"
+backgroundColor = "#FAF6E3"
+secondaryBackgroundColor = "#F1EBC9"
+textColor = "#1F2A1C"
+linkColor = "#4F6F3A"
+
+font = "IBM Plex Sans:https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap, sans-serif"
+headingFont = "Barlow Condensed:https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&display=swap, sans-serif"
+codeFont = "IBM Plex Mono:https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&display=swap, monospace"
+
+baseFontSize = 16
+baseRadius = "0.5rem"
+headingFontSizes = ["2.25rem", "1.75rem", "1.375rem", "1.125rem", "1rem", "0.875rem"]
+headingFontWeights = [700, 600, 600, 600, 600, 600]
+metricValueFontSize = "2rem"
+metricValueFontWeight = 500
+
+redColor = "#A32A22"
+orangeColor = "#8F5A12"
+yellowColor = "#7A6A0E"
+greenColor = "#3F6B2E"
+blueColor = "#2B5F7A"
+violetColor = "#5E4B8B"
+grayColor = "#6B6F60"

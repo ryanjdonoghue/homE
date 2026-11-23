@@ -10,7 +10,6 @@ from demand.providers import (
     DiskCache,
     LiveProvider,
     ResilientProvider,
-    SimulatedProvider,
     fetch_eia_hourly,
 )
 from demand.types import REGIONS, DemandSeries, ProviderError
@@ -97,7 +96,6 @@ def test_live_provider_marks_future_hours_unobserved(monkeypatch):
 def make_resilient(tmp_path, live_get, clock=None):
     return ResilientProvider(
         live=LiveProvider(get=live_get, now=lambda: NOW),
-        simulated=SimulatedProvider(seed=1),
         cache=DiskCache(tmp_path),
         now=clock or (lambda: NOW.to_pydatetime()),
     )
@@ -123,36 +121,28 @@ def test_resilient_serves_stale_cache_when_live_fails(tmp_path, monkeypatch):
     assert "unavailable" in degraded.note
 
 
-def test_resilient_falls_back_to_simulation(tmp_path, monkeypatch):
+def test_resilient_raises_when_live_fails_and_cache_is_empty(tmp_path, monkeypatch):
     monkeypatch.setenv("EIA_API_KEY", "x")
-    series = make_resilient(tmp_path, fake_get_factory(fail_eia=True)).get_series("PJM", START, END)
-    assert series.source == "simulated"
-    assert "simulated" in series.note
-    assert series.data["demand_mw"].notna().all() and len(series.data) == 24
+    with pytest.raises(ProviderError, match="no recent cached data"):
+        make_resilient(tmp_path, fake_get_factory(fail_eia=True)).get_series("PJM", START, END)
 
 
-def test_no_api_key_degrades_to_simulation(tmp_path, monkeypatch):
+def test_no_api_key_raises(tmp_path, monkeypatch):
     monkeypatch.delenv("EIA_API_KEY", raising=False)
     monkeypatch.setattr("demand.providers.os.environ", {})
-    series = make_resilient(tmp_path, fake_get_factory()).get_series("PJM", START, END)
-    assert series.source == "simulated"
+    with pytest.raises(ProviderError):
+        make_resilient(tmp_path, fake_get_factory()).get_series("PJM", START, END)
 
 
 def test_stale_cache_too_old_is_ignored(tmp_path, monkeypatch):
     monkeypatch.setenv("EIA_API_KEY", "x")
     make_resilient(tmp_path, fake_get_factory()).get_series("PJM", START, END)
     much_later = lambda: (NOW + timedelta(days=3)).to_pydatetime()
-    series = make_resilient(tmp_path, fake_get_factory(fail_eia=True), clock=much_later).get_series("PJM", START, END)
-    assert series.source == "simulated"
-
-
-def test_simulated_provider_is_offline_and_reproducible():
-    a = SimulatedProvider().get_series("PJM", START, END)
-    b = SimulatedProvider().get_series("PJM", START, END)
-    pd.testing.assert_frame_equal(a.data, b.data)
-    assert a.source == "simulated"
-
-
-def test_unknown_region():
     with pytest.raises(ProviderError):
-        SimulatedProvider().get_series("MARS", START, END)
+        make_resilient(tmp_path, fake_get_factory(fail_eia=True), clock=much_later).get_series("PJM", START, END)
+
+
+def test_unknown_region(monkeypatch):
+    monkeypatch.setenv("EIA_API_KEY", "x")
+    with pytest.raises(ProviderError):
+        LiveProvider(get=fake_get_factory(), now=lambda: NOW).get_series("MARS", START, END)

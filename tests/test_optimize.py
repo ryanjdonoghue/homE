@@ -1,9 +1,9 @@
 import pytest
 
-from analogies import analogize
-from home_changes import CHANGES
-from load_model import baseline_household
-from optimize import optimization_options
+from ui.analogies import analogize
+from core.home_changes import CHANGES
+from core.load_model import baseline_household
+from core.optimize import optimization_options
 
 # Dirtiest in the evening, cleanest mid-day, so cheapest and cleanest differ.
 CARBON_CURVE = [0.9, 0.9, 0.9, 0.9, 0.9, 0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.4,
@@ -47,7 +47,7 @@ def test_optimized_windows_stay_in_their_period(change):
 
 
 def test_asset_daily_costs_are_realistic():
-    from impact import RATE_USD_PER_KWH
+    from core.impact import RATE_USD_PER_KWH
 
     costs = {
         c.name: sum(k * r for k, r in zip(c.asset_curve(baseline_household()), RATE_USD_PER_KWH)) for c in CHANGES

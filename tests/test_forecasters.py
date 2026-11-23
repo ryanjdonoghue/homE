@@ -4,8 +4,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from demand.providers import SimulatedProvider
-from demand.simulator import load_history
+from history_provider import HistoryProvider
+from demand.history import load_history
 from forecast.base import MAX_HORIZON_HOURS
 from forecast.baseline import RegressionForecaster
 from forecast.evaluate import mape
@@ -87,13 +87,13 @@ def test_predict_via_provider_and_horizon_limits(setup):
     _, _, models = setup
     gbm = models["gbm"]
     start = pd.Timestamp("2026-07-10 00:00", tz="UTC")
-    fc = gbm.predict("PJM", start, 48, provider=SimulatedProvider(seed=3))
-    assert len(fc.point) == 48 and fc.index[0] == start and fc.source == "simulated"
+    fc = gbm.predict("PJM", start, 48, provider=HistoryProvider())
+    assert len(fc.point) == 48 and fc.index[0] == start and fc.source == "live"
     assert fc.point.notna().all() and (fc.lower < fc.upper).all()
     with pytest.raises(ValueError):
-        gbm.predict("PJM", start, MAX_HORIZON_HOURS + 1, provider=SimulatedProvider())
+        gbm.predict("PJM", start, MAX_HORIZON_HOURS + 1, provider=HistoryProvider())
     with pytest.raises(ValueError):
-        gbm.predict("NYISO", start, 24, provider=SimulatedProvider())
+        gbm.predict("NYISO", start, 24, provider=HistoryProvider())
 
 
 def test_forecast_does_not_peek_at_the_future(setup):
@@ -101,7 +101,7 @@ def test_forecast_does_not_peek_at_the_future(setup):
     _, _, models = setup
     gbm = models["gbm"]
     start = pd.Timestamp("2026-07-10", tz="UTC")
-    series = SimulatedProvider(seed=3).get_series("PJM", start - pd.Timedelta(days=21), start + pd.Timedelta(hours=24))
+    series = HistoryProvider().get_series("PJM", start - pd.Timedelta(days=21), start + pd.Timedelta(hours=24))
     data = series.data.copy()
     index = pd.date_range(start, periods=24, freq="h")
     a = gbm.predict_frame(data.assign(demand_mw=data.demand_mw.where(data.index < start)), index).point

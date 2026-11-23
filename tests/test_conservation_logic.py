@@ -6,13 +6,13 @@ import numpy as np
 import pandas as pd
 import pytest
 
-import progress
+from core import progress
 from demand.pricing import hourly_profile, rate_curve_from_demand
 from demand.stress import seasonal_thresholds, shift_effect, stress_fraction, stress_level
-from home_changes import CHANGES
-from impact import RATE_USD_PER_KWH, financial_impact
-from load_model import baseline_household
-from optimize import optimization_options
+from core.home_changes import CHANGES
+from core.impact import RATE_USD_PER_KWH, financial_impact
+from core.load_model import baseline_household
+from core.optimize import optimization_options
 
 
 def test_rate_curve_keeps_levels_and_follows_demand_rank():

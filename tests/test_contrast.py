@@ -1,8 +1,8 @@
 import pytest
 
-from contrast import DAYS_PER_YEAR, money_view_summary
-from home_changes import CHANGES
-from load_model import baseline_household
+from core.contrast import DAYS_PER_YEAR, money_view_summary
+from core.home_changes import CHANGES
+from core.load_model import baseline_household
 from test_optimize import CARBON_CURVE
 
 

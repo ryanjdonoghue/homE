@@ -1,5 +1,5 @@
-from conserve_viz import ElectronState, dot_count, electron_html, flow_seconds, peaker_active, top_fuels
-from learning_cards import CARDS, eligible_cards
+from ui.conserve_viz import ElectronState, dot_count, electron_html, flow_seconds, peaker_active, top_fuels
+from ui.learning_cards import CARDS, eligible_cards
 
 
 def _state(level="strained", fraction=1.0, **kw):
@@ -34,9 +34,9 @@ def test_reduced_motion_and_mobile_support():
     assert "max-width:760px" in html and 'name="viewport"' in html
 
 
-def test_simulated_source_is_disclosed_and_escaped():
-    html = electron_html(_state(source="simulated"))
-    assert "simulated data" in html
+def test_cached_source_is_disclosed_and_escaped():
+    html = electron_html(_state(source="cached"))
+    assert "cached data" in html
     assert "<script" not in html
 
 

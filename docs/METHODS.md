@@ -33,8 +33,7 @@ one-hour spikes (>15% from the average of neighbors) are blanked as data errors 
 feed contained values near 2 billion MW. Refreshing the file on 2026-11-28 changed none of the 68,568 existing
 rows (demand, PJM forecast and temperature all identical) and added 576 new hours.
 
-**Day-ahead temperature forecast archive (audited 2026-11-28; `python scripts/audit_forecast_weather.py`,
-monthly detail in `docs/forecast_weather_audit.csv`).** An hour has `temp_fc_c` only if all six cities have a
+**Day-ahead temperature forecast archive (audited 2026-11-28).** An hour has `temp_fc_c` only if all six cities have a
 forecast. Coverage by year: 2019 0%, 2020 0%, 2021 <!--v:audit_coverage_2021-->77.5%<!--/v--> (first full month 2021-04), 2022 100%, 2023 <!--v:audit_coverage_2023-->99.5%<!--/v-->,
 2024 <!--v:audit_coverage_2024-->94.9%<!--/v-->, 2025 100%, 2026 100%. Gaps: 2021-03 (26%), 2023-12 (93.5%) and 2024-01 (40%). <!--v:audit_months_covered-->66<!--/v--> of <!--v:audit_months_total-->95<!--/v--> months are at
 least 99% covered, and all of 2025 onward is. The forecast's mean absolute difference from the same source's own
@@ -113,7 +112,7 @@ How to read this honestly:
 
 The carbon signal should respond to demand, so it is modelled, then scored on held-out months
 (`forecast/fuel_mix.py`, `forecast/evaluate_fuel_mix.py`; run `python scripts/evaluate_fuel_mix.py`, which writes
-`docs/fuel_mix_results.csv`, `docs/fuel_mix_window_results.csv`, `docs/fuel_mix_response.csv` and `docs/fuel_mix_link.csv`).
+`docs/fuel_mix_results.csv`).
 
 **Data.** PJM's hourly generation by fuel from EIA-930 (`fuel-type-data`, respondent PJM), 2019-01-01 to <!--v:mix_end-->2026-11-21<!--/v-->,
 <!--v:mix_rows-->69,168<!--/v--> hours, in `demand/history/pjm_fuel_mix.csv` (`python scripts/download_fuel_mix.py`). Every fuel has values
@@ -122,7 +121,7 @@ in 99.8% of hours. PJM reports eight codes: coal, natural gas, nuclear, petroleu
 **Finding 1: demand and carbon intensity move together.** Comparing each hour with its own typical value (same hour,
 same month, same year), intensity is higher when demand is higher: correlation <!--v:link_corr-->0.75<!--/v-->, and about +<!--v:link_slope_all-->0.053<!--/v--> lb/kWh for
 every +10% demand (+<!--v:link_slope_winter-->0.065<!--/v--> in winter, <!--v:link_slope_other_seasons-->+0.047 to +0.050<!--/v--> in spring, summer and fall). The 5% busiest hours average
-<!--v:busiest_intensity-->0.928<!--/v--> lb/kWh against <!--v:all_hours_intensity-->0.789<!--/v--> overall. This was an exploratory check on 2019-2026 data, not a held-out test (`docs/fuel_mix_link.csv`).
+<!--v:busiest_intensity-->0.928<!--/v--> lb/kWh against <!--v:all_hours_intensity-->0.789<!--/v--> overall. This was an exploratory check on 2019-2026 data, not a held-out test.
 
 **Finding 2: the extra supply comes from gas and coal.** The model has one learned number per fuel, the slope of its
 24-hour change in generation on the 24-hour change in demand, fitted on 2019-2023. For each extra 1,000 MW of demand
@@ -164,9 +163,7 @@ averages over all hours and seasons; the demand forecast's error passes straight
 
 ### Fuel-cost price model
 
-Price should respond to demand, and to what each fuel costs, so it is estimated from both (`forecast/price_model.py`,
-`forecast/evaluate_price_model.py`; run `python scripts/evaluate_price_model.py`, which writes
-`docs/price_model_shares.csv` and `docs/price_model_summary.csv`).
+Price should respond to demand, and to what each fuel costs, so it is estimated from both (`forecast/price_model.py`). It is not scored against PJM's published prices: no price export is committed.
 
 **Idea.** In a merit-order market the price follows the cost of the generators at the margin, and which fuels are at
 the margin depends on how high demand is. The model measures that instead of assuming a supply curve:
@@ -182,7 +179,7 @@ the margin depends on how high demand is. The model measures that instead of ass
 Price ($/MWh) = sum over gas, coal and petroleum of (share of the next MW) x (fuel cost per MWh). Hydro, wind, solar,
 nuclear and "other" take a share at zero fuel cost, which pulls the price down.
 
-**What it says (test period 2025-01 to 2026-11, observed demand, `docs/price_model_summary.csv`).** Mean <!--v:price_mean-->$29<!--/v-->/MWh;
+**What it says (test period 2025-01 to 2026-11, observed demand).** Mean <!--v:price_mean-->$29<!--/v-->/MWh;
 10th/50th/90th/99th percentiles <!--v:price_percentiles-->$22/$25/$40/$69<!--/v-->; it rises with demand (<!--v:price_lowest_band-->$23<!--/v--> in the lowest-demand fifth of hours to <!--v:price_highest_band-->$40<!--/v-->
 in the top 3% of hours) and is highest in winter when gas is dearest (January <!--v:price_january-->$56<!--/v-->, May <!--v:price_may-->$23<!--/v-->). The within-day high-to-low range
 averages <!--v:price_day_range-->$4<!--/v-->/MWh, about <!--v:price_day_range_pct-->14%<!--/v--> of the mean.
@@ -217,16 +214,16 @@ is Open-Meteo's forecast; past hours are its recent analysis.
 
 ## 4. From demand to the app's price and stress signals
 
-* **Price curve** (`demand/pricing.py`): hours are ranked by forecast demand and assigned the
-  previously static illustrative TOU table's prices in the same rank order. Levels (min, max, mean) are
-  unchanged, but the expensive hours move with forecast demand. This is a stylized retail analogue of the
-  link between load and price, not a tariff or wholesale-price forecast. Wholesale (LMP) prices
-  were not used.
+* **Price curve** (`demand/pricing.py`, `forecast/price_model.py`): forecast demand picks a demand band; each band has
+  measured shares of the next MW from gas, coal and petroleum; each fuel's share is multiplied by its delivered fuel
+  cost per MWh (EIA fuel cost x heat rate). That energy cost, divided by 1000, is added to a flat $0.10/kWh adder for
+  everything else in a retail rate (delivery, taxes, margin). The adder is an assumption and the same in every hour, so
+  it changes the level of the bill, not which hours are cheaper. Wholesale (LMP) prices were not used.
 * **One hourly context** (`core/hourly_context.py`): the Plan page, the Money view and the electron page all
   read the same day of demand, prices and carbon intensity, so a schedule costs the same on each. The Money
   view differs from the Plan page only in presentation (it shows the Cheapest option alone). Where data is
-  missing the context names the stand-in it used (reference table instead of demand-shaped rates; for carbon, the
-  last 24 hours' observed mix instead of the modelled curve, or an illustrative curve instead of the fuel mix), and
+  missing the context names the stand-in it used (the fixed illustrative table instead of demand-driven rates; for carbon, the
+  last 24 hours' observed mix instead of the modelled curve), and
   the pages show that line.
 * **Carbon timing**: EIA fuel-mix periods are UTC. They are converted to the region's local hour
   (America/New_York) before the 24-hour curve is built; an earlier version used the UTC hour as the local hour,
@@ -247,7 +244,7 @@ is Open-Meteo's forecast; past hours are its recent analysis.
   "Other", geothermal, unknown and storage codes have no factor in those sources (storage re-sells energy that was
   already counted), so they are left out of the average, not guessed at; the app reports their share (about 3.5% in
   PJM on 2026-11-28). If the fuel
-  mix cannot be fetched, an illustrative curve that rises with demand (0.75-1.05 lb/kWh) is used and labelled.
+  mix cannot be fetched, the app shows an error rather than an invented curve.
 
 ### Household model
 
@@ -285,7 +282,7 @@ What each number rests on (sources read on 2026-11-28):
 
 Caveats. The typical start times are illustrations, not measured behaviour. Lighting is the least shiftable of the
 three, since when you need light follows darkness and when people are home. The whole-house load has no other
-appliances. The illustrative rate table averages <!--v:rate_mean-->$0.20<!--/v-->/kWh and peaks at <!--v:rate_peak-->$0.38<!--/v-->, and the naive water-heater routine
+appliances. The fixed fallback rate table averages <!--v:rate_mean-->$0.20<!--/v-->/kWh and peaks at <!--v:rate_peak-->$0.38<!--/v-->, and the naive water-heater routine
 falls largely in peak hours, so its naive bill (<!--v:water_heater_bill-->$4.05<!--/v--> a day) is about <!--v:water_heater_ratio-->1.5<!--/v--> times what the same energy costs at the
 table's flat average (<!--v:water_heater_flat-->$2.71<!--/v-->). Read dollar figures as relative effects, not absolute bills.
 
@@ -297,8 +294,6 @@ table's flat average (<!--v:water_heater_flat-->$2.71<!--/v-->). Read dollar fig
 * Palette: Okabe-Ito color-blind-safe colors; state is always also given in text (level names, line
   styles, labels), never color alone. I did not run an automated accessibility audit or test with
   assistive technology.
-* Progress (`progress.py`): self-logged plans, stored locally in `progress.json`. They are modelled
-  effects, not metered savings; the UI says so. Streaks count consecutive goal-meeting days.
 
 ## 6. References
 
@@ -329,7 +324,7 @@ EIA Today in Energy [id=1710](https://www.eia.gov/todayinenergy/detail.php?id=17
 1. The forecast-weather evaluation uses archived day-ahead temperatures from one weather model that Open-Meteo does not fully document, and covers only 2024-02 onward; the 2024 change in that archive is inferred, not confirmed. Observed-weather results are an optimistic bound.
 2. The uncertainty band under-covers during a period of load growth; recalibrate regularly.
 3. RTO-level PJM only. Temperature is the plain mean of six PJM-area cities (Newark, Philadelphia, Washington, Pittsburgh, Columbus, Chicago), each counting 1/6, not weighted by load or population; no zonal NJ demand.
-4. Prices are illustrative and carbon is average, not marginal. Money and CO2 are modelled, not metered: they come from modelled appliance schedules, an illustrative rate table and average grid emissions, not from a meter or a bill.
+4. Price is an energy-cost estimate plus a flat assumed adder (not a tariff or LMP forecast) and carbon is average, not marginal. Money and CO2 are modelled, not metered: they come from modelled appliance schedules, a fuel-cost price model with an assumed flat adder, and average grid emissions, not from a meter or a bill.
 5. The app depends on live EIA and Open-Meteo data; if both are unreachable (and no recent cache exists) it shows an error rather than substitute data.
 6. Training data begins in 2019 and spans the 2020 anomaly without adjustment.
 7. EIA data is occasionally revised or erroneous; the cleaning rule is heuristic.

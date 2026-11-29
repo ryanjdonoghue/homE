@@ -8,14 +8,14 @@ SCHEDULE_WHY = (
 
 OPTIMIZE_HELP = (
     "Optimize checks every possible start time for each routine, keeping its run length the same, "
-    "and scores each one on this app's rate plan and yesterday's grid mix. "
+    "and scores each one on today's forecast-driven price and carbon curves. "
     "**Cheapest** minimizes your bill, **Cleanest** minimizes CO2, and **Balanced** weighs both equally. "
     "They don't always agree: the cheapest hours aren't always the cleanest."
 )
 
 CHEAPEST_NUDGE = (
     "You picked the cheapest schedule. Dollars are only one measure of conservation: "
-    "the rate plan here is an assumption, and a cheaper hour isn't necessarily a cleaner one."
+    "the price here is modelled, and a cheaper hour isn't necessarily a cleaner one."
 )
 
 SCALE_NOTE = (
@@ -35,7 +35,7 @@ MONEY_COMMENTARY = {
     "savings": (
         "**This is a bill number, not an energy number.** You use **{kwh:.1f} kWh** a day on the naive schedule "
         "and **{kwh:.1f} kWh** on this one: the same energy, just at a cheaper time. The savings also depend on "
-        "an assumed time-of-use rate plan (the app's illustrative one), and the yearly figure simply assumes every "
+        "a modelled rate (forecast-driven fuel cost plus an assumed flat adder), and the yearly figure simply assumes every "
         "day looks like today."
     ),
     "chart": (

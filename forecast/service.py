@@ -33,3 +33,17 @@ def get_default_response():
 
     history = load_history()
     return DemandResponse().fit(history["demand_mw"], load_fuel_mix().reindex(history.index))
+
+
+@lru_cache(maxsize=1)
+def get_default_wholesale_price():
+    """Forecast demand (MW) -> energy cost ($/MWh): the fuel-cost price model (forecast/price_model.py), fitted on the
+    committed history and priced with the committed monthly fuel costs."""
+    from forecast.evaluate_fuel_mix import load_fuel_mix
+    from demand.fuel_costs import load_fuel_costs
+    from forecast.price_model import FuelCostPrice
+
+    history = load_history()
+    model = FuelCostPrice().fit(history["demand_mw"], load_fuel_mix().reindex(history.index))
+    costs = load_fuel_costs()
+    return lambda demand: model.price_usd_per_mwh(demand, costs)

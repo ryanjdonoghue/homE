@@ -5,12 +5,14 @@ Pure (no Streamlit) so it can be tested; ui_common wraps it in a cache.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
 
-from demand.pricing import hourly_profile, rate_curve_from_demand
+from demand.pricing import hourly_profile, retail_rates
 from demand.providers import DemandProvider
 from demand.history import load_history
 from demand.stress import seasonal_thresholds, stress_fraction, stress_level
@@ -35,13 +37,17 @@ class GridState:
     level: str
     fraction: float
     demand_by_hour: list[float]  # 24 values, local hour of day
-    rates: list[float]  # 24 $/kWh values shaped by forecast demand
+    rates: list[float] | None  # 24 $/kWh values priced from forecast demand (None when no price model was given)
     local_hour: int
     peak_hours: list[int]
 
 
 def build_grid_state(
-    provider: DemandProvider, forecaster: DemandForecaster, region: str = "PJM", now: pd.Timestamp | None = None
+    provider: DemandProvider,
+    forecaster: DemandForecaster,
+    region: str = "PJM",
+    now: pd.Timestamp | None = None,
+    wholesale_price: Callable[[pd.Series], pd.Series] | None = None,  # forecast demand (MW) -> $/MWh
 ) -> GridState:
     tz = REGIONS[region].timezone
     now = (now or pd.Timestamp.now(tz="UTC")).floor("h")
@@ -75,7 +81,7 @@ def build_grid_state(
         level=stress_level(current, thresholds),
         fraction=stress_fraction(current, thresholds, floor_mw),
         demand_by_hour=by_hour,
-        rates=rate_curve_from_demand(by_hour),
+        rates=retail_rates(wholesale_price(day_forecast.point), tz) if wholesale_price else None,
         local_hour=int(now.tz_convert(tz).hour),
         peak_hours=sorted(int(h) for h in np.argsort(by_hour)[-4:]),
     )

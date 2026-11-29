@@ -13,6 +13,7 @@ The data lags the calendar by about two months.
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 import pandas as pd
 import requests
@@ -29,6 +30,12 @@ PJM_STATES = ("DE", "DC", "IL", "IN", "KY", "MD", "MI", "NJ", "NC", "OH", "PA", 
 FUEL_IDS = {"NG": "NG", "COW": "COL", "PEL": "OIL"}
 ELECTRIC_POWER_SECTOR = "98"
 TIMEOUT_S = 60
+COSTS_PATH = Path(__file__).parent / "history" / "pjm_fuel_costs.csv"
+
+
+def load_fuel_costs(path: Path = COSTS_PATH) -> pd.DataFrame:
+    """The committed monthly delivered fuel costs ($/MMBtu), columns NG, COL, OIL."""
+    return pd.read_csv(path, index_col=0, parse_dates=True)
 
 
 def _check_key(api_key: str | None) -> str:

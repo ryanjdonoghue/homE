@@ -1,20 +1,15 @@
-"""Hourly price signal derived from forecast demand.
+"""Hourly retail price derived from forecast demand.
 
-The app's price curve used to be a fixed illustrative table. It is now shaped by forecast
-demand: hours are ranked by forecast demand and assigned the reference table's prices in the
-same rank order (quantile mapping). The price *levels* (min, max, average) therefore stay
-identical to the illustrative table, but the expensive hours move to wherever demand peaks
-that day. This is a stylised retail-rate analogue of the wholesale-price/load link, not a
-tariff or LMP forecast.
+Forecast demand -> which fuels supply the next MW (forecast/price_model.py) -> their fuel cost ($/MWh) ->
+retail rate = a fixed adder + that energy cost, with its hourly swing magnified (SPREAD_FACTOR). The adder stands in for everything the energy cost leaves out
+(delivery, taxes, margin); it is the same in every hour, so it does not change which hours are cheaper.
 """
 
 from __future__ import annotations
 
-import numpy as np
 import pandas as pd
 
 from demand.features import local_calendar
-from core.impact import RATE_USD_PER_KWH
 
 
 def hourly_profile(point_mw: pd.Series, tz: str) -> list[float]:
@@ -26,26 +21,15 @@ def hourly_profile(point_mw: pd.Series, tz: str) -> list[float]:
     return grouped.tolist()
 
 
-def rate_curve_from_demand(demand_by_hour: list[float], reference: list[float] = RATE_USD_PER_KWH) -> list[float]:
-    """Assign sorted reference prices to hours in ascending-demand order (stable on ties)."""
-    if len(demand_by_hour) != 24 or len(reference) != 24:
-        raise ValueError("expected 24 hourly values")
-    order = np.argsort(np.asarray(demand_by_hour), kind="stable")
-    prices = np.empty(24)
-    prices[order] = np.sort(np.asarray(reference))
-    return prices.tolist()
+RETAIL_ADDER_USD_PER_KWH = 0.10  # assumption: flat non-energy part of a residential rate (see docs/ASSUMPTIONS.md)
+# Assumption: the fuel-cost model omits scarcity and congestion pricing, so it understates how far real prices swing
+# between quiet and busy hours. Its hourly deviation from the day's average is multiplied by this factor.
+SPREAD_FACTOR = 5.0
 
 
-# Illustrative fallback when the live fuel mix is unavailable (no API key / offline): hours with
-# higher demand lean on dirtier marginal-ish plants. The 0.75-1.05 lb CO2/kWh range is an assumption
-# chosen to bracket this app's own per-fuel emissions factors, NOT a measured PJM figure.
-FALLBACK_CARBON_RANGE_LB_PER_KWH = (0.75, 1.05)
-
-
-def fallback_carbon_curve(demand_by_hour: list[float]) -> list[float]:
-    """24 lb-CO2/kWh values that rise linearly with forecast demand (illustrative)."""
-    demand = np.asarray(demand_by_hour, dtype=float)
-    span = demand.max() - demand.min()
-    scaled = (demand - demand.min()) / span if span > 1e-9 else np.full(24, 0.5)
-    low, high = FALLBACK_CARBON_RANGE_LB_PER_KWH
-    return (low + (high - low) * scaled).tolist()
+def retail_rates(wholesale_usd_per_mwh: pd.Series, tz: str) -> list[float]:
+    """24 local-hour $/kWh values from an hourly wholesale energy cost ($/MWh) for one day: the day's average cost
+    plus SPREAD_FACTOR times each hour's deviation from it, plus the flat adder."""
+    by_hour = hourly_profile(wholesale_usd_per_mwh, tz)
+    mean = sum(by_hour) / 24
+    return [RETAIL_ADDER_USD_PER_KWH + (mean + SPREAD_FACTOR * (w - mean)) / 1000 for w in by_hour]

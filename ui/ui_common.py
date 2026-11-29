@@ -131,8 +131,9 @@ def cached_forecaster():
 def _grid_state_cached():
     from demand.providers import get_provider
     from core.grid_state import build_grid_state
+    from forecast.service import get_default_wholesale_price
 
-    return build_grid_state(get_provider(), cached_forecaster())
+    return build_grid_state(get_provider(), cached_forecaster(), wholesale_price=get_default_wholesale_price())
 
 
 def cached_grid_state():

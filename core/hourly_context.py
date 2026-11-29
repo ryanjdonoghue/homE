@@ -1,7 +1,7 @@
 """One day of grid context, shared by every page: demand, price and carbon for each local hour.
 
 The Plan page, the Money view and the electron page all read the same HourlyContext, so a schedule costs the
-same on every page. The price curve is the reference rate table ranked by forecast demand (demand/pricing.py);
+same on every page. The price curve is the fuel-cost price model run on forecast demand (demand/pricing.py);
 the carbon curve is the average intensity of PJM's latest fuel mix by local hour (core/impact.py). Every fallback is
 decided here, once, and named in `rate_source` / `carbon_source` so a page can say what it is showing.
 
@@ -16,15 +16,13 @@ import pandas as pd
 
 from core.grid_state import GridState
 from core.impact import RATE_USD_PER_KWH, hourly_carbon_intensity, uncounted_share
-from demand.pricing import fallback_carbon_curve
 from demand.types import REGIONS
 from forecast.fuel_mix import DemandResponse, intensity_from_mix
 
-RATES_FROM_DEMAND = "Reference rate table, ordered by forecast demand"
-RATES_STATIC = "Reference rate table (demand forecast unavailable)"
+RATES_FROM_DEMAND = "Fuel-cost price model driven by forecast demand"
+RATES_STATIC = "Fixed illustrative time-of-use table (demand forecast unavailable)"
 CARBON_MODELLED = "Yesterday's PJM mix adjusted to today's forecast demand"
 CARBON_FROM_MIX = "Average intensity of the last 24 hours of PJM's fuel mix"
-CARBON_FALLBACK = "Illustrative curve that rises with demand (fuel mix unavailable)"
 
 
 @dataclass(frozen=True)
@@ -53,7 +51,7 @@ class HourlyContext:
 
     @property
     def uses_fallback(self) -> bool:
-        return self.rate_source == RATES_STATIC or self.carbon_source == CARBON_FALLBACK
+        return self.rate_source == RATES_STATIC
 
 
 def modelled_carbon_curve(
@@ -87,7 +85,7 @@ def build_hourly_context(
 ) -> HourlyContext:
     """`state`: the grid snapshot (None if demand could not be forecast). `hourly_mix`: the last 24 hours' fuel mix
     keyed by local hour (None if unavailable). `recent_mix` + `response`: when both are given, the carbon curve is
-    the modelled one above. Raises RuntimeError when nothing can supply a carbon curve."""
+    the modelled one above. Raises RuntimeError when no fuel mix is available."""
     left_out = 0.0
     modelled = (
         modelled_carbon_curve(state, recent_mix, response)
@@ -99,15 +97,13 @@ def build_hourly_context(
         carbon_source = CARBON_MODELLED if n_observed == 0 else f"Observed PJM mix for {n_observed} h already published, then {CARBON_MODELLED[0].lower() + CARBON_MODELLED[1:]}"
     elif hourly_mix is not None:
         carbon, carbon_source = hourly_carbon_intensity(hourly_mix), CARBON_FROM_MIX
-    elif state is not None:
-        carbon, carbon_source = fallback_carbon_curve(state.demand_by_hour), CARBON_FALLBACK
     else:
         raise RuntimeError("No grid data is available: neither the fuel mix nor the demand forecast could be loaded.")
     if hourly_mix is not None:
         left_out = sum(uncounted_share(hourly_mix.get(hour, {})) for hour in range(24)) / 24
     elif recent_mix is not None and modelled is not None:
         left_out = sum(uncounted_share(row.dropna().to_dict()) for _, row in recent_mix.tail(24).iterrows()) / 24
-    if state is None:
+    if state is None or state.rates is None:
         return HourlyContext(tuple(RATE_USD_PER_KWH), tuple(carbon), None, (), RATES_STATIC, carbon_source, left_out)
     return HourlyContext(
         tuple(state.rates), tuple(carbon), tuple(state.demand_by_hour), tuple(state.peak_hours), RATES_FROM_DEMAND, carbon_source, left_out

@@ -13,7 +13,7 @@ Price($/MWh) = sum over gas, coal, petroleum of (share of the next MW) x (fuel c
 
 What it leaves out, on purpose and in the docs: variable O&M, start-up and no-load costs, congestion and losses,
 scarcity pricing, and capacity or ancillary charges. It is an estimate of the energy cost, not a market price, and
-forecast/evaluate_price_model.py scores it against PJM's published hourly prices when those are supplied.
+It is not scored against PJM's published prices (no price export is committed); see docs/ASSUMPTIONS.md.
 """
 
 from __future__ import annotations

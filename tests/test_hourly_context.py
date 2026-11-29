@@ -8,7 +8,6 @@ import pytest
 from core.contrast import money_view_summary
 from core.home_changes import CHANGES
 from core.hourly_context import (
-    CARBON_FALLBACK,
     CARBON_FROM_MIX,
     CARBON_MODELLED,
     RATES_FROM_DEMAND,
@@ -22,6 +21,7 @@ from core.optimize import optimization_options
 from demand.history import load_history
 from forecast.gbm import GradientBoostingForecaster
 from core.grid_state import build_grid_state
+from forecast.service import get_default_wholesale_price
 from history_provider import HistoryProvider
 
 MIX = {hour: {"NG": 100.0, "NUC": 50.0} for hour in range(24)}  # a flat mix of gas and nuclear
@@ -34,7 +34,7 @@ def state():
     model = GradientBoostingForecaster(max_iter=60).fit(train)
     cal = history.loc[(history.index >= pd.Timestamp("2024-06-01", tz="UTC")) & (history.index < pd.Timestamp("2025-01-01", tz="UTC"))]
     model.calibrate(history.loc[history.index >= pd.Timestamp("2024-05-01", tz="UTC")], cal.index)
-    return build_grid_state(HistoryProvider(), model, now=pd.Timestamp("2026-07-15 21:30", tz="UTC"))
+    return build_grid_state(HistoryProvider(), model, now=pd.Timestamp("2026-07-15 21:30", tz="UTC"), wholesale_price=get_default_wholesale_price())
 
 
 def test_normal_case_uses_demand_shaped_rates_and_live_mix(state):
@@ -52,10 +52,9 @@ def test_no_demand_forecast_falls_back_to_the_reference_table_and_says_so():
     assert ctx.demand_mw is None and ctx.peak_hours == () and ctx.uses_fallback
 
 
-def test_no_fuel_mix_uses_the_labelled_demand_shaped_carbon_curve(state):
-    ctx = build_hourly_context(state, None)
-    assert ctx.carbon_source == CARBON_FALLBACK and ctx.uses_fallback
-    assert 0.75 <= min(ctx.carbon_lb_per_kwh) and max(ctx.carbon_lb_per_kwh) <= 1.05
+def test_no_fuel_mix_raises(state):
+    with pytest.raises(RuntimeError):
+        build_hourly_context(state, None)
 
 
 def test_no_data_at_all_raises():

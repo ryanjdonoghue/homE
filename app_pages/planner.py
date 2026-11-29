@@ -11,8 +11,7 @@ from demand.types import REGIONS
 from core.impact import environmental_impact, financial_impact
 from core.load_model import baseline_household
 from ui.fuel_mix import fuel_mix_chart
-from ui.narrate import narrate_change
-from core.optimize import optimization_options
+from core.optimize import optimization_options, whole_house_options
 from ui.ui_common import (
     apply_starts,
     cached_grid_mix,
@@ -38,11 +37,12 @@ def asset_section(step: int, room: str, change, baseline, ctx):
     slug = change.name.lower().replace(" ", "-")
     rates, carbon_curve = list(ctx.rates), list(ctx.carbon_lb_per_kwh)
     avg_intensity, avg_rate = ctx.avg_intensity, ctx.avg_rate
+    demand = list(ctx.demand_mw) if ctx.demand_mw else None
     with section(slug):
         section_header(change.name, eyebrow=room, step=step)
         st.caption(change.description)
 
-        options = optimization_options(baseline, change, carbon_curve, rates)
+        options = optimization_options(baseline, change, carbon_curve, rates, demand)
 
         with block(f"{slug}-optimize", "Let the app find the best schedule", OPTIMIZE_HELP):
             option_cols = st.columns(len(options))
@@ -52,6 +52,8 @@ def asset_section(step: int, room: str, change, baseline, ctx):
                     st.caption(format_schedule(change, option.starts))
                     impact_metric(st, "Daily cost saved", "Daily cost increase", option.money["savings_usd"], "$")
                     impact_metric(st, "Daily CO2 avoided", "Daily CO2 increase", option.co2["co2_reduction_lb"], "lb")
+                    if option.grid_gw is not None:
+                        st.caption(f"Grid demand when it runs: {option.grid_gw:.1f} GW (forecast)")
                     for line in analogize(
                         option.co2["co2_reduction_lb"], option.money["savings_usd"], avg_intensity, avg_rate
                     ):
@@ -164,7 +166,7 @@ with section("grid"):
         source_badge(grid_state)
         st.caption(
             f"From here on, demand and prices are for the **{REGIONS[grid_state.region].name}** region, not the U.S. total. "
-            "Prices are illustrative, but the expensive hours follow today's forecast demand there."
+            "Prices are modelled from today's forecast demand there (fuel costs plus an assumed flat adder), not a real tariff."
         )
     context_caption(ctx)
 
@@ -179,7 +181,6 @@ for step, (room, change) in enumerate(house_walk(), start=1):
 
 # ---- Whole house ---------------------------------------------------------------------------
 money = co2 = None
-analogy_lines = []
 with section("whole-house"):
     section_header("Whole house", eyebrow="Your results")
 
@@ -203,22 +204,29 @@ with section("whole-house"):
             delta_color="inverse",
         )
         st.caption(KW_VS_KWH)
-        analogy_lines = analogize(co2["co2_reduction_lb"], money["savings_usd"], ctx.avg_intensity, ctx.avg_rate)
-        for line in analogy_lines:
+        for line in analogize(co2["co2_reduction_lb"], money["savings_usd"], ctx.avg_intensity, ctx.avg_rate):
             st.write(line)
         st.caption(SCALE_NOTE)
 
 
-    with block("whole-house-meaning", "What this means"):
-        if grid_result is None or money is None:
-            st.info("Grid data isn't available, so narration is skipped.")
+    with block("whole-house-compare", "Cheapest vs balanced vs cleanest", "All three appliances scheduled for each goal, against the same forecast."):
+        compare = whole_house_options(baseline, changes, list(ctx.carbon_lb_per_kwh), list(ctx.rates), list(ctx.demand_mw) if ctx.demand_mw else None)
+        st.table(pd.DataFrame(
+            {
+                goal: {
+                    "Daily cost saved": f"${r['money']['savings_usd']:.2f}",
+                    "Daily CO2 avoided": f"{r['co2']['co2_reduction_lb']:.2f} lb",
+                    "Grid demand when it runs": f"{r['grid_gw']:.1f} GW" if r["grid_gw"] is not None else "n/a",
+                }
+                for goal, r in compare.items()
+            }
+        ))
+        gap = compare["Cleanest"]["co2"]["co2_reduction_lb"] - compare["Cheapest"]["co2"]["co2_reduction_lb"]
+        extra = compare["Cheapest"]["money"]["savings_usd"] - compare["Cleanest"]["money"]["savings_usd"]
+        if gap > 0.01:
+            st.caption(f"The cheapest schedule leaves **{gap:.2f} lb of CO2 per day** on the table; choosing the cleanest costs **${extra:.2f}** a day more. The choice is yours.")
         else:
-            load_summary = {"financial_impact": money, "environmental_impact": co2}
-            description = " ".join(f"{change.name}: {change.description}" for change in changes)
-            try:
-                st.write(narrate_change(grid_result["mix"], load_summary, description, analogy_lines))
-            except RuntimeError as exc:
-                st.warning(f"Narration unavailable: {exc}")
+            st.caption("Today the cheapest and cleanest schedules give the same CO2 result.")
 
     with st.expander("Energy units cheat sheet (W, kW, MW, kWh...)"):
         st.markdown(WORKED_EXAMPLE)

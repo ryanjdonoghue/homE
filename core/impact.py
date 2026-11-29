@@ -1,8 +1,6 @@
 """Deterministic financial and environmental impact of a schedule change.
 
-Turns an hourly load curve plus grid data into concrete numbers — dollars
-and pounds of CO2 — so narrate.py has real figures to explain instead of
-having to reason about impact from raw curves itself.
+Turns an hourly load curve plus the day's price and carbon curves into dollars and pounds of CO2.
 """
 
 # Direct (stack) CO2 per MWh generated, by EIA fuel code: coefficient x heat rate, both published by EIA.

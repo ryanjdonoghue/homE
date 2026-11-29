@@ -26,6 +26,7 @@ class Option:
     starts: list[int]  # one start hour per routine
     money: dict
     co2: dict
+    grid_gw: float | None = None  # forecast grid demand the appliance's energy is drawn against (kWh-weighted, GW)
 
 
 def _scaled(value: float, values: list[float]) -> float:
@@ -81,13 +82,52 @@ def optimize_change(
     return starts
 
 
+def grid_demand_gw(load_kwh: list[float], demand_mw: list[float] | None) -> float | None:
+    """Forecast grid demand (GW) averaged over the hours a load draws power, weighted by kWh: how stressed the grid
+    is when this schedule uses its energy. Lower means the load sits in quieter hours."""
+    total = sum(load_kwh)
+    if demand_mw is None or total <= 0:
+        return None
+    return sum(k * d for k, d in zip(load_kwh, demand_mw)) / total / 1000
+
+
 def optimization_options(
-    house: Household, change: ScheduleChange, carbon_curve: list[float], rates: list[float]
+    house: Household,
+    change: ScheduleChange,
+    carbon_curve: list[float],
+    rates: list[float],
+    demand_mw: list[float] | None = None,
 ) -> list[Option]:
-    """The Cheapest, Balanced and Cleanest schedules with their cost and CO2 impact."""
+    """The Cheapest, Balanced and Cleanest schedules with their cost, CO2 and grid-demand impact."""
     options = []
     for goal, weight in GOALS.items():
         starts = optimize_change(house, change, carbon_curve, weight, rates)
         money, co2 = _evaluate(house, change, starts, carbon_curve, rates)
-        options.append(Option(goal, starts, money, co2))
+        gw = grid_demand_gw(change.asset_curve(change.apply(house, starts)), demand_mw)
+        options.append(Option(goal, starts, money, co2, gw))
     return options
+
+
+def whole_house_options(
+    house: Household,
+    changes: list[ScheduleChange],
+    carbon_curve: list[float],
+    rates: list[float],
+    demand_mw: list[float] | None = None,
+) -> dict[str, dict]:
+    """Per goal, all appliances scheduled for that goal together: the whole-house cost, CO2 and grid demand.
+    Appliances draw separate hours, so each one's best schedule combines with the others' (see optimize_change)."""
+    result = {}
+    for goal in GOALS:
+        scheduled = house
+        for change in changes:
+            option = next(o for o in optimization_options(house, change, carbon_curve, rates) if o.goal == goal)
+            scheduled = change.apply(scheduled, option.starts)
+        curve, base = scheduled.hourly_load_kw(), house.hourly_load_kw()
+        result[goal] = {
+            "money": financial_impact(base, curve, rates),
+            "co2": environmental_impact(base, curve, carbon_curve),
+            "grid_gw": grid_demand_gw(curve, demand_mw),
+            "curve": curve,
+        }
+    return result

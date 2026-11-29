@@ -1,6 +1,8 @@
-model,MAPE_%,RMSE_MW,peak_hours_MAPE_%,n_hours,coverage_90,mean_band_width_%
-naive_lag24,5.069,6626.696,5.169,15912,0.899,21.393
-naive_lag168,8.729,11950.172,12.636,15912,0.909,39.916
-regression,4.191,5139.784,4.775,15912,0.792,12.015
-gbm,3.165,4068.900,4.203,15912,0.751,9.643
-pjm_day_ahead,3.502,4279.679,3.223,15912,,
+model,weather,MAPE_%,RMSE_MW,peak_hours_MAPE_%,n_hours,coverage_90,mean_band_width_%
+naive_lag24,none,4.9920,6544.2151,5.1527,16463,0.9012,21.4144
+naive_lag168,none,8.5685,11778.2178,12.5847,16463,0.9000,38.5941
+regression,observed,4.2522,5169.9024,4.7764,16463,0.7849,11.9594
+regression,forecast,4.4057,5569.3557,5.5454,16463,0.8071,14.0652
+gbm,observed,3.2520,4124.1672,4.1968,16463,0.7189,9.3984
+gbm,forecast,3.3562,4305.8552,3.8871,16463,0.6871,10.7788
+pjm_day_ahead,own forecast,3.4789,4242.8281,3.2549,16463,,

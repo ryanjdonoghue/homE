@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Iterable
@@ -25,8 +26,10 @@ from demand.types import REGIONS, DemandProvider, DemandSeries, ProviderError, R
 load_dotenv()
 
 EIA_REGION_DATA_URL = "https://api.eia.gov/v2/electricity/rto/region-data/data/"
+EIA_FUEL_TYPE_URL = "https://api.eia.gov/v2/electricity/rto/fuel-type-data/data/"
 OPEN_METEO_FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 OPEN_METEO_ARCHIVE_URL = "https://archive-api.open-meteo.com/v1/archive"
+OPEN_METEO_PREVIOUS_RUNS_URL = "https://previous-runs-api.open-meteo.com/v1/forecast"
 EIA_PAGE_SIZE = 5000
 TIMEOUT_S = 15
 
@@ -100,8 +103,73 @@ def fetch_eia_hourly(
     return wide.sort_index()
 
 
-def _parse_open_meteo(body: dict | list, n_points: int) -> pd.Series:
-    """Equal-weighted mean temperature across points -> hourly UTC series."""
+def fetch_eia_fuel_mix(
+    region: Region,
+    start: pd.Timestamp,
+    end: pd.Timestamp,
+    api_key: str | None = None,
+    get: HttpGet = requests.get,
+    retries: int = 4,
+    retry_wait_s: float = 3.0,
+) -> pd.DataFrame:
+    """Hourly generation (MW) by EIA fuel code for [start, end): one column per fuel, UTC index.
+
+    Source: EIA-930 `fuel-type-data` for the region's balancing authority. A fuel with no value in an hour is NaN.
+    """
+    _check_utc(start, end)
+    api_key = api_key or os.environ.get("EIA_API_KEY")
+    if not api_key:
+        raise ProviderError("EIA_API_KEY is not set")
+    rows: list[dict] = []
+    offset = 0
+    while True:
+        params = {
+            "api_key": api_key,
+            "frequency": "hourly",
+            "data[0]": "value",
+            "facets[respondent][]": region.eia_respondent,
+            "start": start.tz_convert("UTC").strftime("%Y-%m-%dT%H"),
+            "end": (end - pd.Timedelta(hours=1)).tz_convert("UTC").strftime("%Y-%m-%dT%H"),
+            "sort[0][column]": "period",
+            "sort[0][direction]": "asc",
+            "offset": offset,
+            "length": EIA_PAGE_SIZE,
+        }
+        for attempt in range(retries):  # EIA is sometimes slow on large pages: retry before giving up
+            try:
+                response = get(EIA_FUEL_TYPE_URL, params=params, timeout=TIMEOUT_S * 2)
+                response.raise_for_status()
+                body = response.json()["response"]
+                page = body["data"]
+                total = int(body["total"])
+                break
+            except (requests.RequestException, KeyError, ValueError, TypeError) as exc:
+                if attempt == retries - 1:
+                    raise ProviderError(f"EIA fuel-mix request failed: {exc}") from exc
+                time.sleep(retry_wait_s * (attempt + 1))
+        rows.extend(page)
+        offset += len(page)
+        if not page or offset >= total:
+            break
+    if not rows:
+        return pd.DataFrame(index=pd.DatetimeIndex([], tz="UTC"))
+    frame = pd.DataFrame(rows)
+    frame["timestamp"] = pd.to_datetime(frame["period"], format="%Y-%m-%dT%H", utc=True)
+    frame["value"] = pd.to_numeric(frame["value"], errors="coerce")
+    wide = frame.pivot_table(index="timestamp", columns="fueltype", values="value", aggfunc="last")
+    wide.columns.name = None
+    wide.index.name = None
+    return wide.sort_index()
+
+
+def _parse_open_meteo(
+    body: dict | list, n_points: int, variable: str = "temperature_2m", name: str = "temp_c", require_all: bool = False
+) -> pd.Series:
+    """Equal-weighted mean of `variable` across points -> hourly UTC series.
+
+    With `require_all`, an hour is NaN unless every point has a value, so a partly missing hour is never a
+    mean of fewer cities (which would quietly change what the number means).
+    """
     bodies = body if isinstance(body, list) else [body]
     if len(bodies) != n_points:
         raise ProviderError(f"Open-Meteo returned {len(bodies)} points, expected {n_points}")
@@ -109,25 +177,36 @@ def _parse_open_meteo(body: dict | list, n_points: int) -> pd.Series:
     for entry in bodies:
         hourly = entry["hourly"]
         index = pd.to_datetime(hourly["time"], utc=True)
-        series.append(pd.Series(hourly["temperature_2m"], index=index, dtype="float64"))
-    mean = pd.concat(series, axis=1).mean(axis=1)
-    mean.name = "temp_c"
+        series.append(pd.Series(hourly[variable], index=index, dtype="float64"))
+    frame = pd.concat(series, axis=1)
+    mean = frame.mean(axis=1)
+    if require_all:
+        mean = mean.where(frame.notna().all(axis=1))
+    mean.name = name
     return mean
 
 
-def _open_meteo_call(url: str, region: Region, params: dict, get: HttpGet) -> pd.Series:
+def _open_meteo_call(
+    url: str,
+    region: Region,
+    params: dict,
+    get: HttpGet,
+    variable: str = "temperature_2m",
+    name: str = "temp_c",
+    require_all: bool = False,
+) -> pd.Series:
     points = region.weather_points
     full = {
         "latitude": ",".join(str(p[1]) for p in points),
         "longitude": ",".join(str(p[2]) for p in points),
-        "hourly": "temperature_2m",
+        "hourly": variable,
         "timezone": "UTC",
         **params,
     }
     try:
         response = get(url, params=full, timeout=TIMEOUT_S)
         response.raise_for_status()
-        return _parse_open_meteo(response.json(), len(points))
+        return _parse_open_meteo(response.json(), len(points), variable, name, require_all)
     except (requests.RequestException, KeyError, ValueError, TypeError) as exc:
         raise ProviderError(f"Open-Meteo request failed: {exc}") from exc
 
@@ -153,6 +232,52 @@ def fetch_open_meteo_archive(
             )
         )
         cursor = chunk_end
+    temp = pd.concat(parts)
+    temp = temp[~temp.index.duplicated()].sort_index()
+    return temp.loc[(temp.index >= start) & (temp.index < end)].to_frame()
+
+
+def fetch_open_meteo_previous_runs(
+    region: Region,
+    start: pd.Timestamp,
+    end: pd.Timestamp,
+    variable: str = "temperature_2m_previous_day1",
+    name: str = "temp_fc_c",
+    get: HttpGet = requests.get,
+    pause_s: float = 1.0,
+) -> pd.DataFrame:
+    """Archived temperature *forecasts* for [start, end), one year per request, as column `name`.
+
+    The default `temperature_2m_previous_day1` is, per Open-Meteo, the value predicted 24 hours before the valid
+    time (a fixed 24 h lead). It exists only from 2021-03 on and has gaps; hours where any city's value is
+    missing are NaN (see scripts/audit_forecast_weather.py for coverage). Pass `variable="temperature_2m"` for the
+    same source's own analysis. `end` is clamped to today (UTC); `pause_s` spaces requests politely.
+    """
+    _check_utc(start, end)
+    end = min(end, pd.Timestamp.now(tz="UTC").floor("D"))
+    parts = []
+    cursor = start.floor("D")
+    while cursor < end:
+        chunk_end = min(cursor + pd.DateOffset(years=1), end)
+        if parts and pause_s:
+            time.sleep(pause_s)
+        parts.append(
+            _open_meteo_call(
+                OPEN_METEO_PREVIOUS_RUNS_URL,
+                region,
+                {
+                    "start_date": cursor.strftime("%Y-%m-%d"),
+                    "end_date": (chunk_end - pd.Timedelta(days=1)).strftime("%Y-%m-%d"),
+                },
+                get,
+                variable=variable,
+                name=name,
+                require_all=True,
+            )
+        )
+        cursor = chunk_end
+    if not parts:
+        return pd.DataFrame(columns=[name], index=pd.DatetimeIndex([], tz="UTC"))
     temp = pd.concat(parts)
     temp = temp[~temp.index.duplicated()].sort_index()
     return temp.loc[(temp.index >= start) & (temp.index < end)].to_frame()
@@ -234,7 +359,11 @@ class LiveProvider:
 
 
 class ResilientProvider:
-    """fresh cache within TTL -> live -> stale cache. Raises ProviderError if none of them can supply data."""
+    """live -> most recent cached copy (if under `max_stale_s` old) -> raises ProviderError.
+
+    The disk cache is a fallback only: every call tries live data first, so the cache is never served while
+    live data is available. (Streamlit's in-memory cache in ui/ui_common.py limits how often that happens.)
+    """
 
     name = "resilient"
 
@@ -242,13 +371,11 @@ class ResilientProvider:
         self,
         live: DemandProvider | None = None,
         cache: DiskCache | None = None,
-        ttl_s: int = 600,
         max_stale_s: int = 24 * 3600,
         now: Callable[[], datetime] | None = None,
     ) -> None:
         self.live = live or LiveProvider()
         self.cache = cache or DiskCache()
-        self.ttl_s = ttl_s
         self.max_stale_s = max_stale_s
         self._now = now or (lambda: datetime.now(timezone.utc))
 
@@ -267,9 +394,6 @@ class ResilientProvider:
         return DemandSeries(window, region, "cached", fetched_at)
 
     def get_series(self, region: str, start: pd.Timestamp, end: pd.Timestamp) -> DemandSeries:
-        fresh = self._from_cache(region, start, end, self.ttl_s)
-        if fresh is not None:
-            return DemandSeries(fresh.data, region, "live", fresh.fetched_at, note="served from cache within TTL")
         try:
             series = self.live.get_series(region, start, end)
             self.cache.write(series)

@@ -7,7 +7,7 @@ much cleaner the Cleanest schedule would have been.
 """
 
 from core.home_changes import ScheduleChange
-from core.impact import RATE_USD_PER_KWH, financial_impact
+from core.impact import financial_impact
 from core.load_model import Household
 from core.optimize import optimization_options
 
@@ -26,24 +26,24 @@ def _peak(load_kwh: list[float]) -> tuple[int, float]:
     return hour, load_kwh[hour]
 
 
-def money_view_summary(house: Household, change: ScheduleChange, carbon_curve: list[float]) -> dict:
-    options = {option.goal: option for option in optimization_options(house, change, carbon_curve)}
+def money_view_summary(house: Household, change: ScheduleChange, carbon_curve: list[float], rates: list[float]) -> dict:
+    options = {option.goal: option for option in optimization_options(house, change, carbon_curve, rates)}
     cheapest, cleanest = options["Cheapest"], options["Cleanest"]
 
     baseline_curve = house.hourly_load_kw()
-    cheapest_curve = change.apply(house, cheapest.windows).hourly_load_kw()
+    cheapest_curve = change.apply(house, cheapest.starts).hourly_load_kw()
     peak_hour_before, peak_kw_before = _peak(baseline_curve)
     peak_hour_after, peak_kw_after = _peak(cheapest_curve)
 
     # Absolute figures cover just the selected asset; the load chart keeps the whole house.
     asset_before = change.asset_curve(house)
-    asset_after = change.asset_curve(change.apply(house, cheapest.windows))
-    asset_money = financial_impact(asset_before, asset_after)
+    asset_after = change.asset_curve(change.apply(house, cheapest.starts))
+    asset_money = financial_impact(asset_before, asset_after, rates)
 
     daily_savings = cheapest.money["savings_usd"]
     return {
-        "windows": cheapest.windows,
-        "cleanest_windows": cleanest.windows,
+        "starts": cheapest.starts,
+        "cleanest_starts": cleanest.starts,
         "baseline_curve": baseline_curve,
         "cheapest_curve": cheapest_curve,
         "baseline_cost_usd": asset_money["baseline_cost_usd"],
@@ -61,5 +61,5 @@ def money_view_summary(house: Household, change: ScheduleChange, carbon_curve: l
         "peak_before": (peak_hour_before, peak_kw_before),
         "peak_after": (peak_hour_after, peak_kw_after),
         "avg_intensity": sum(carbon_curve) / len(carbon_curve),
-        "avg_rate": sum(RATE_USD_PER_KWH) / len(RATE_USD_PER_KWH),
+        "avg_rate": sum(rates) / len(rates),
     }

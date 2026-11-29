@@ -1,0 +1,12 @@
+measure,value
+mean_usd_per_mwh,28.9882
+p10,21.7546
+p50,24.9761
+p90,39.8677
+p99,69.3765
+mean_by_local_hour_max_minus_min,3.3508
+mean_january,56.0837
+mean_may,22.8438
+mean_lowest_demand_band,22.7156
+mean_highest_demand_band,40.2440
+mean_within_day_range,4.0002

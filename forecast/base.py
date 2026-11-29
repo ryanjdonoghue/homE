@@ -43,6 +43,7 @@ class DemandForecaster(ABC):
     """``predict(region, start, horizon_hours)`` -> point estimate + uncertainty band."""
 
     name: str = "forecaster"
+    uses_weather: bool = True  # False for models that look only at past demand
 
     def __init__(self, region: str = "PJM", level: float = 0.9) -> None:
         self.region = region

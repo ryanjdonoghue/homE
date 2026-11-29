@@ -11,6 +11,7 @@ from demand.providers import (
     LiveProvider,
     ResilientProvider,
     fetch_eia_hourly,
+    fetch_open_meteo_previous_runs,
 )
 from demand.types import REGIONS, DemandSeries, ProviderError
 
@@ -101,7 +102,7 @@ def make_resilient(tmp_path, live_get, clock=None):
     )
 
 
-def test_resilient_live_then_ttl_cache_avoids_network(tmp_path, monkeypatch):
+def test_resilient_always_tries_live_first_even_when_cache_is_fresh(tmp_path, monkeypatch):
     monkeypatch.setenv("EIA_API_KEY", "x")
     calls: list[str] = []
     provider = make_resilient(tmp_path, fake_get_factory(calls=calls))
@@ -109,13 +110,13 @@ def test_resilient_live_then_ttl_cache_avoids_network(tmp_path, monkeypatch):
     n_calls = len(calls)
     second = provider.get_series("PJM", START, END)
     assert first.source == "live" and second.source == "live"
-    assert len(calls) == n_calls  # second call served from the cache within TTL
+    assert len(calls) > n_calls  # the fresh cache did not short-circuit the live request
 
 
 def test_resilient_serves_stale_cache_when_live_fails(tmp_path, monkeypatch):
     monkeypatch.setenv("EIA_API_KEY", "x")
     make_resilient(tmp_path, fake_get_factory()).get_series("PJM", START, END)  # warm the cache
-    later = lambda: (NOW + timedelta(hours=2)).to_pydatetime()  # beyond TTL, within max stale
+    later = lambda: (NOW + timedelta(hours=2)).to_pydatetime()  # an old copy, but within the 24 h limit
     degraded = make_resilient(tmp_path, fake_get_factory(fail_eia=True), clock=later).get_series("PJM", START, END)
     assert degraded.source == "cached"
     assert "unavailable" in degraded.note
@@ -146,3 +147,76 @@ def test_unknown_region(monkeypatch):
     monkeypatch.setenv("EIA_API_KEY", "x")
     with pytest.raises(ProviderError):
         LiveProvider(get=fake_get_factory(), now=lambda: NOW).get_series("MARS", START, END)
+
+
+# ---- archived day-ahead forecasts (Open-Meteo previous runs) -------------------------------------
+
+
+def previous_runs_get_factory(missing=None, calls=None):
+    """Fake previous-runs API: city p forecasts 10 + p degrees; `missing` = {(point, hour_offset)} are None."""
+    n = len(REGIONS["PJM"].weather_points)
+    missing = missing or set()
+
+    def fake_get(url, params=None, timeout=None):
+        assert "previous-runs-api" in url
+        if calls is not None:
+            calls.append(params)
+        start = pd.Timestamp(params["start_date"], tz="UTC")
+        end = pd.Timestamp(params["end_date"], tz="UTC") + pd.Timedelta(days=1)
+        hours = int((end - start) / pd.Timedelta(hours=1))
+        times = [(start + pd.Timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M") for h in range(hours)]
+        variable = params["hourly"]
+        bodies = [
+            {"hourly": {"time": times, variable: [None if (p, h) in missing else 10.0 + p for h in range(hours)]}}
+            for p in range(n)
+        ]
+        return FakeResponse(bodies)
+
+    return fake_get
+
+
+D0 = pd.Timestamp("2025-03-01", tz="UTC")
+
+
+def test_previous_runs_returns_the_equal_weighted_mean_of_all_cities():
+    n = len(REGIONS["PJM"].weather_points)
+    frame = fetch_open_meteo_previous_runs(REGIONS["PJM"], D0, D0 + pd.Timedelta(days=2), get=previous_runs_get_factory(), pause_s=0)
+    assert list(frame.columns) == ["temp_fc_c"] and len(frame) == 48
+    assert frame["temp_fc_c"].iloc[0] == pytest.approx(10.0 + (n - 1) / 2)  # plain mean of 10, 11, ... 10 + n - 1
+    assert frame.index[0] == D0 and frame.index.tz is not None
+
+
+def test_previous_runs_hour_with_any_city_missing_is_nan_not_a_smaller_mean():
+    frame = fetch_open_meteo_previous_runs(
+        REGIONS["PJM"], D0, D0 + pd.Timedelta(days=1), get=previous_runs_get_factory(missing={(2, 5)}), pause_s=0
+    )
+    assert pd.isna(frame["temp_fc_c"].iloc[5])
+    assert frame["temp_fc_c"].drop(frame.index[5]).notna().all()
+
+
+def test_previous_runs_asks_for_the_day_one_variable_one_year_at_a_time():
+    calls = []
+    start = pd.Timestamp("2022-06-01", tz="UTC")
+    frame = fetch_open_meteo_previous_runs(
+        REGIONS["PJM"], start, pd.Timestamp("2024-02-01", tz="UTC"), get=previous_runs_get_factory(calls=calls), pause_s=0
+    )
+    assert len(calls) == 2 and all(c["hourly"] == "temperature_2m_previous_day1" for c in calls)
+    assert calls[0]["start_date"] == "2022-06-01" and calls[0]["end_date"] == "2023-05-31"
+    assert frame.index.is_unique and frame.index.min() == start and frame.index.max() < pd.Timestamp("2024-02-01", tz="UTC")
+
+
+def test_previous_runs_can_fetch_the_same_sources_analysis():
+    calls = []
+    frame = fetch_open_meteo_previous_runs(
+        REGIONS["PJM"], D0, D0 + pd.Timedelta(days=1), variable="temperature_2m", name="temp_an_c",
+        get=previous_runs_get_factory(calls=calls), pause_s=0,
+    )
+    assert list(frame.columns) == ["temp_an_c"] and calls[0]["hourly"] == "temperature_2m"
+
+
+def test_previous_runs_failure_is_a_provider_error():
+    def boom(url, params=None, timeout=None):
+        raise requests.Timeout("slow")
+
+    with pytest.raises(ProviderError):
+        fetch_open_meteo_previous_runs(REGIONS["PJM"], D0, D0 + pd.Timedelta(days=1), get=boom, pause_s=0)

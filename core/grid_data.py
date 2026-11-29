@@ -5,6 +5,7 @@ import os
 import time
 from pathlib import Path
 
+import pandas as pd
 import requests
 from dotenv import load_dotenv
 
@@ -12,6 +13,7 @@ load_dotenv()
 
 EIA_API_KEY = os.environ.get("EIA_API_KEY")
 BASE_URL = "https://api.eia.gov/v2/electricity/rto/fuel-type-data/data/"
+DEFAULT_TIMEZONE = "America/New_York"  # PJM; the hour-of-day curves the app shows are in this local time
 CACHE_PATH = Path(__file__).resolve().parents[1] / "grid_mix_cache.json"
 
 FUEL_TYPE_NAMES = {
@@ -82,10 +84,21 @@ def get_grid_mix(respondent="US48"):
         return cached
 
 
-def fetch_recent_fuel_mix_by_hour(respondent="US48", num_periods=24):
-    """Fetch fuel mix for each of the last `num_periods` hourly periods,
-    keyed by hour-of-day (0-23), reflecting the most recent day observed.
+def mix_by_local_hour(by_period: dict, timezone: str) -> dict:
+    """Re-key a {UTC period: mix} dict by local hour of day (0-23).
+
+    EIA period strings ("2026-11-27T18") are UTC, so the hour in the string is not the clock on the wall:
+    18:00 UTC is 1 pm in New York in winter. Keying by the string's hour put every curve 4-5 hours off.
     """
+    by_hour = {}
+    for period in sorted(by_period):
+        local = pd.Timestamp(period, tz="UTC").tz_convert(timezone)
+        by_hour[local.hour] = by_period[period]  # on a clock-change day a repeated hour keeps the later one
+    return by_hour
+
+
+def fetch_recent_fuel_mix_by_hour(respondent="US48", num_periods=24, timezone=DEFAULT_TIMEZONE):
+    """Fuel mix for each of the last `num_periods` hours, keyed by local hour of day (0-23) in `timezone`."""
     rows = _fetch_rows(respondent, length=num_periods * (len(FUEL_TYPE_NAMES) + 4))
 
     by_period = {}
@@ -94,25 +107,22 @@ def fetch_recent_fuel_mix_by_hour(respondent="US48", num_periods=24):
             continue
         by_period.setdefault(row["period"], {})[row["fueltype"]] = float(row["value"])
 
-    recent_periods = sorted(by_period, reverse=True)[:num_periods]
-    by_hour = {int(period[-2:]): by_period[period] for period in recent_periods}
-
-    result = {"by_hour": by_hour}
-    _write_cache("hourly", respondent, result)
-    return result
+    recent = {period: by_period[period] for period in sorted(by_period, reverse=True)[:num_periods]}
+    _write_cache("hourly_utc", respondent, {"by_period": recent})  # stored in UTC; converted on every read
+    return {"by_hour": mix_by_local_hour(recent, timezone)}
 
 
-def get_hourly_grid_mix(respondent="US48", num_periods=24):
-    """Get the last day's fuel mix by hour-of-day, falling back to the local cache."""
+def get_hourly_grid_mix(respondent="US48", num_periods=24, timezone=DEFAULT_TIMEZONE):
+    """The last day's fuel mix by local hour of day, falling back to the local cache."""
     try:
-        return fetch_recent_fuel_mix_by_hour(respondent, num_periods)
+        return fetch_recent_fuel_mix_by_hour(respondent, num_periods, timezone)
     except (requests.RequestException, KeyError, IndexError, ValueError) as exc:
-        cached = _read_cache("hourly", respondent)
+        cached = _read_cache("hourly_utc", respondent)
         if cached is None:
             raise RuntimeError(
                 f"EIA API request failed and no cached hourly data is available for {respondent}"
             ) from exc
-        return cached
+        return {"by_hour": mix_by_local_hour(cached["by_period"], timezone)}
 
 
 def _write_cache(kind, respondent, result):

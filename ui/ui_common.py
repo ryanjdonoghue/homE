@@ -45,24 +45,25 @@ def impact_metric(column, good_label: str, bad_label: str, value: float, unit: s
     column.metric(good_label if value >= 0 else bad_label, amount, delta, delta_color="inverse")
 
 
-def format_windows(change, windows: list[tuple[int, int]]) -> str:
+def format_schedule(change, starts: list[int]) -> str:
+    """e.g. 'Evening charge: 11 PM–3 AM', one entry per routine."""
     parts = []
-    for segment, (start, duration) in zip(change.segments, windows):
-        end = (start + duration) % 24
+    for segment, start in zip(change.segments, starts):
+        end = (start + segment.hours) % 24
         parts.append(f"{segment.label}: {format_hour_ampm(start)}–{format_hour_ampm(end)}")
     return " · ".join(parts)
 
 
-def apply_windows(change, windows: list[tuple[int, int]]) -> None:
-    """Button callback: push an optimizer result into the schedule sliders."""
-    for segment, (start, duration) in zip(change.segments, windows):
+def apply_starts(change, starts: list[int]) -> None:
+    """Button callback: push an optimizer result into the start-time sliders."""
+    for segment, start in zip(change.segments, starts):
         st.session_state[f"{change.name}-{segment.label}-start"] = start
-        st.session_state[f"{change.name}-{segment.label}-duration"] = duration
 
 
 # Grid data is re-fetched from EIA on every call; cache so slider moves don't re-hit the API.
-cached_grid_mix = st.cache_data(ttl=600)(get_grid_mix)
-cached_hourly_grid_mix = st.cache_data(ttl=600)(get_hourly_grid_mix)
+REFRESH_SECONDS = 3600  # everything refreshes hourly: EIA publishes hourly, and weather is fine at that cadence
+cached_grid_mix = st.cache_data(ttl=REFRESH_SECONDS)(get_grid_mix)
+cached_hourly_grid_mix = st.cache_data(ttl=REFRESH_SECONDS)(get_hourly_grid_mix)
 
 
 def load_curve_chart(
@@ -114,7 +115,7 @@ def load_curve_chart(
 OKABE_ITO_BLUE, OKABE_ITO_SKY, OKABE_ITO_ORANGE, OKABE_ITO_VERMILLION = "#0072B2", "#56B4E9", "#E69F00", "#D55E00"
 
 SOURCE_BADGES = {
-    "live": ("Live data", "PJM demand from the EIA, weather from Open-Meteo."),
+    "live": ("Live data", "PJM demand from the EIA (latest completed hour, typically 1 to 2 hours behind), weather from Open-Meteo."),
     "cached": ("Cached data", "Live data was unavailable, so this is the most recent saved copy."),
 }
 
@@ -126,7 +127,7 @@ def cached_forecaster():
     return get_default_forecaster()
 
 
-@st.cache_data(ttl=600, show_spinner="Loading grid demand...")
+@st.cache_data(ttl=REFRESH_SECONDS, show_spinner="Loading grid demand...")
 def _grid_state_cached():
     from demand.providers import get_provider
     from core.grid_state import build_grid_state
@@ -160,6 +161,14 @@ def source_badge(state) -> None:
     """Visible data-source indicator. Text and glyph, not just color, so it is not color-dependent."""
     label, detail = SOURCE_BADGES[state.source]
     components.source_badge(state.source, label, detail, state.note)
+
+
+def context_caption(ctx) -> None:
+    """Say where the day's prices and emissions come from, and warn when either is a stand-in."""
+    left_out = f" ({ctx.uncounted_share:.0%} of generation had no published factor and is left out.)" if ctx.uncounted_share >= 0.005 else ""
+    st.caption(f"Prices: {ctx.rate_source}. Emissions: {ctx.carbon_source}.{left_out}")
+    if ctx.uses_fallback:
+        st.warning("Some grid data is unavailable, so part of this page uses a stand-in, named above.")
 
 
 def stress_chart(state, hours_each_side: int | None = None) -> None:
@@ -208,15 +217,33 @@ def stress_chart(state, hours_each_side: int | None = None) -> None:
     )
 
 
-def carbon_curve_for(state, region: str = "PJM") -> tuple[list[float] | None, bool]:
-    """(24-hour lb CO2/kWh curve, is_fallback). Live fuel mix when available, otherwise an
-    illustrative demand-shaped curve, otherwise (None, False)."""
-    from demand.pricing import fallback_carbon_curve
-    from core.impact import hourly_carbon_intensity
+@st.cache_data(ttl=REFRESH_SECONDS)
+def cached_recent_pjm_mix(now_hour: str):
+    """PJM generation by fuel (MW, UTC) for the last three days, used to anchor and adjust today's carbon curve.
+    `now_hour` only keys the cache so it refreshes hourly. Returns None if EIA cannot supply it."""
+    from demand.providers import fetch_eia_fuel_mix
+    from demand.types import REGIONS, ProviderError
 
+    end = pd.Timestamp(now_hour, tz="UTC") + pd.Timedelta(hours=1)
     try:
-        return hourly_carbon_intensity(cached_hourly_grid_mix(region)["by_hour"]), False
+        return fetch_eia_fuel_mix(REGIONS["PJM"], end - pd.Timedelta(days=3), end)
+    except ProviderError:
+        return None
+
+
+def cached_hourly_context():
+    """The day's HourlyContext (demand, price, carbon), shared by every page. Raises RuntimeError if neither the fuel
+    mix nor the demand forecast can be loaded. Its inputs are cached, so building it again is cheap."""
+    from core.hourly_context import build_hourly_context
+    from forecast.service import get_default_response
+
+    state = cached_grid_state()
+    try:
+        mix = cached_hourly_grid_mix("PJM")["by_hour"]  # the region the demand forecast covers
     except RuntimeError:
-        if state is not None:
-            return fallback_carbon_curve(state.demand_by_hour), True
-        return None, False
+        mix = None
+    recent = response = None
+    if state is not None:
+        recent = cached_recent_pjm_mix(state.now.strftime("%Y-%m-%dT%H"))
+        response = get_default_response() if recent is not None else None
+    return build_hourly_context(state, mix, recent, response)

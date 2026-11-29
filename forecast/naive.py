@@ -6,6 +6,8 @@ from forecast.base import DemandForecaster
 
 
 class NaiveForecaster(DemandForecaster):
+    uses_weather = False
+
     def __init__(self, lag_hours: int, region: str = "PJM", level: float = 0.9) -> None:
         super().__init__(region, level)
         self.lag_hours = lag_hours

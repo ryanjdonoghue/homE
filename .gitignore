@@ -8,3 +8,6 @@ grid_mix_cache.json
 .cache/
 progress.json
 node_modules/
+
+# manual PJM Data Miner exports: for local validation only, never committed (PJM redistribution terms)
+data_private/

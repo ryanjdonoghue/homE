@@ -6,13 +6,13 @@ from ui.analogies import analogize
 from ui.components import block, section, section_header
 from ui.content import MONEY_COMMENTARY, MONEY_INTRO
 from core.contrast import money_view_summary
-from core.impact import hourly_carbon_intensity
 from core.load_model import baseline_household
 from ui.theme import MONEY, inject_theme
 from ui.ui_common import (
-    cached_hourly_grid_mix,
+    cached_hourly_context,
+    context_caption,
     format_hour_ampm,
-    format_windows,
+    format_schedule,
     house_walk,
     impact_metric,
     load_curve_chart,
@@ -54,7 +54,7 @@ def asset_section(step: int, room: str, change, summary: dict) -> None:
                 f"{-summary['daily_savings_usd']:+.2f}",
                 delta_color="inverse",
             )
-            st.caption(f"Best schedule for your bill: {format_windows(change, summary['windows'])}")
+            st.caption(f"Best schedule for your bill: {format_schedule(change, summary['starts'])}")
             for line in analogize(0.0, summary["daily_savings_usd"], summary["avg_intensity"], summary["avg_rate"]):
                 st.write(line)
             missing(f"{slug}-savings", lambda: st.markdown(MONEY_COMMENTARY["savings"].format(kwh=summary["baseline_kwh"])))
@@ -125,15 +125,16 @@ st.toggle("Reveal everything", key=REVEAL_ALL_KEY)
 st.page_link("app_pages/planner.py", label="Back to the full planner")
 
 try:
-    carbon_curve = hourly_carbon_intensity(cached_hourly_grid_mix()["by_hour"])
+    ctx = cached_hourly_context()
 except RuntimeError as exc:
     st.error(str(exc))
     st.stop()
 
+context_caption(ctx)
 house = baseline_household()
 total_annual = 0.0
 for step, (room, change) in enumerate(house_walk(), start=1):
-    summary = money_view_summary(house, change, carbon_curve)
+    summary = money_view_summary(house, change, list(ctx.carbon_lb_per_kwh), list(ctx.rates))
     total_annual += summary["annual_savings_usd"]
     asset_section(step, room, change, summary)
 

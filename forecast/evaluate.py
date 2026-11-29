@@ -1,11 +1,18 @@
 """Time-based evaluation of every forecaster against naive baselines and PJM's day-ahead forecast.
 
 Split (no shuffling; each slice is strictly later than the previous):
-  train        2019-01-01 .. 2023-12-31   fit the model
-  calibration  2024-01-01 .. 2024-12-31   learn the uncertainty band
+  train        2019-01-01 .. 2023-12-31   fit the model (on observed ERA5 temperature)
+  calibration  2024-02-01 .. 2024-12-31   learn the uncertainty band
   test         2025-01-01 .. end of data  report metrics
-Metrics are computed on hours where every compared model (and the actual) is available, so the
-comparison is like-for-like. Weather is observed (ERA5), not forecast: see METHODS limitations.
+Calibration starts in February 2024 because Open-Meteo's archived day-ahead temperature forecast is only
+dependable from then (see docs/METHODS.md, "Forecast archive audit"); the test window is fully covered.
+
+Each weather-using model is scored twice:
+  observed   it is handed the temperature that actually happened (ERA5). Optimistic: nobody has that in advance.
+  forecast   it is handed the temperature forecast 24 h ahead (Open-Meteo archive). This is what the live app has,
+             and the like-for-like comparison with PJM, whose own day-ahead demand forecast also used a weather forecast.
+The uncertainty band is calibrated under the same weather condition it is scored with.
+Metrics use only hours where every compared model and the actual are available, so the comparison is like-for-like.
 """
 
 from __future__ import annotations
@@ -22,6 +29,7 @@ from forecast.gbm import GradientBoostingForecaster
 from forecast.naive import NaiveForecaster
 
 TRAIN_END = pd.Timestamp("2024-01-01", tz="UTC")
+CAL_START = pd.Timestamp("2024-02-01", tz="UTC")
 CAL_END = pd.Timestamp("2025-01-01", tz="UTC")
 
 
@@ -35,7 +43,7 @@ class Splits:
 def split_history(history: pd.DataFrame) -> Splits:
     return Splits(
         history.loc[history.index < TRAIN_END],
-        history.loc[(history.index >= TRAIN_END) & (history.index < CAL_END)],
+        history.loc[(history.index >= CAL_START) & (history.index < CAL_END)],
         history.loc[history.index >= CAL_END],
     )
 
@@ -52,42 +60,73 @@ def rmse(actual: pd.Series, pred: pd.Series) -> float:
     return float(np.sqrt(((pred - actual) ** 2).mean()))
 
 
+def with_weather(frame: pd.DataFrame, weather: str) -> pd.DataFrame:
+    """The frame with its `temp_c` column swapped for the day-ahead forecast when weather == "forecast"."""
+    if weather == "observed":
+        return frame
+    return frame.assign(temp_c=frame["temp_fc_c"])
+
+
+def _band_stats(actual: pd.Series, frame: pd.DataFrame, row: dict) -> None:
+    if "lower" in frame:
+        inside = (actual >= frame["lower"]) & (actual <= frame["upper"])
+        row["coverage_90"] = float(inside.mean())
+        row["mean_band_width_%"] = float(100 * ((frame["upper"] - frame["lower"]) / frame["point"]).mean())
+
+
 def evaluate(history: pd.DataFrame | None = None, models: list[DemandForecaster] | None = None) -> pd.DataFrame:
-    """One row per model: MAPE %, RMSE MW, peak-hour MAPE, interval coverage and width."""
+    """One row per (model, weather): MAPE %, RMSE MW, peak-hour MAPE, interval coverage and width."""
     history = load_history() if history is None else history
     splits = split_history(history)
     models = models or build_models()
-    # Context so lags are available at the very start of the test period.
-    context = pd.concat([splits.calibration.iloc[-24 * 21 :], splits.test])
+    # Context so lags are available at the very start of each scored slice.
+    test_context = pd.concat([splits.calibration.iloc[-24 * 21 :], splits.test])
     cal_context = pd.concat([splits.train.iloc[-24 * 21 :], splits.calibration])
 
-    preds: dict[str, pd.DataFrame] = {}
+    preds: dict[tuple[str, str], pd.DataFrame] = {}
     for model in models:
-        model.fit(splits.train)
-        model.calibrate(cal_context, splits.calibration.index)  # score the calibration slice only
-        preds[model.name] = model.predict_frame(context, splits.test.index).to_frame()
-    preds["pjm_day_ahead"] = pd.DataFrame({"point": splits.test["df_mw"]})
+        model.fit(splits.train)  # always on observed temperature
+        for weather in ("observed", "forecast") if model.uses_weather else ("none",):
+            w = "observed" if weather == "none" else weather
+            cal_index = splits.calibration.index
+            if w == "forecast":  # score only hours that have a forecast temperature
+                cal_index = cal_index[splits.calibration["temp_fc_c"].notna().to_numpy()]
+            model.calibrate(with_weather(cal_context, w), cal_index)
+            preds[(model.name, weather)] = model.predict_frame(with_weather(test_context, w), splits.test.index).to_frame()
+    preds[("pjm_day_ahead", "own forecast")] = pd.DataFrame({"point": splits.test["df_mw"]})
 
     actual = splits.test["demand_mw"]
-    ok = actual.notna()
+    ok = actual.notna() & splits.test["temp_fc_c"].notna()
     for frame in preds.values():
         ok &= frame["point"].notna()
     actual = actual[ok]
     peak = actual >= actual.quantile(0.95)
 
     rows = []
-    for name, frame in preds.items():
+    for (name, weather), frame in preds.items():
         frame = frame.loc[ok]
         row = {
             "model": name,
+            "weather": weather,
             "MAPE_%": mape(actual, frame["point"]),
             "RMSE_MW": rmse(actual, frame["point"]),
             "peak_hours_MAPE_%": mape(actual[peak], frame["point"][peak]),
             "n_hours": int(ok.sum()),
         }
-        if "lower" in frame:
-            inside = (actual >= frame["lower"]) & (actual <= frame["upper"])
-            row["coverage_90"] = float(inside.mean())
-            row["mean_band_width_%"] = float(100 * ((frame["upper"] - frame["lower"]) / frame["point"]).mean())
+        _band_stats(actual, frame, row)
         rows.append(row)
-    return pd.DataFrame(rows).set_index("model")
+    return pd.DataFrame(rows).set_index(["model", "weather"])
+
+
+def yearly_bias(history: pd.DataFrame | None = None) -> pd.Series:
+    """Mean log error (%) of the GBM with forecast weather, per calendar year from the calibration slice on.
+    Positive means actual demand ran above the prediction: the drift that makes the band under-cover."""
+    history = load_history() if history is None else history
+    splits = split_history(history)
+    model = GradientBoostingForecaster().fit(splits.train)
+    later = history.loc[history.index >= CAL_START]
+    data = with_weather(pd.concat([splits.train.iloc[-24 * 21 :], later]), "forecast")
+    index = later.index[later["temp_fc_c"].notna().to_numpy()]
+    pred = model.predict_point(data, index)
+    err = np.log(later["demand_mw"].reindex(index) / pred).dropna()
+    return (100 * err.groupby(err.index.year).mean()).rename("mean_log_error_%")

@@ -1,0 +1,9 @@
+measure,value
+corr_all,0.7529
+slope_per_10pct_all,0.0528
+slope_per_10pct_winter,0.0650
+slope_per_10pct_spring,0.0466
+slope_per_10pct_summer,0.0499
+slope_per_10pct_fall,0.0497
+mean_ci_busiest_5pct_hours,0.9276
+mean_ci_all_hours,0.7886

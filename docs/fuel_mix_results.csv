@@ -1,0 +1,5 @@
+curve,MAE_lb_per_kwh,MAE_%_of_mean,MAE_when_demand_5pct_off_yesterday,bias_lb_per_kwh,within_day_corr,n_hours
+demand_response_observed_demand,0.0311,4.0631,0.0324,-0.0000,0.7561,16532
+demand_response_forecast_demand,0.0347,4.5403,0.0360,-0.0090,0.7197,16532
+yesterday,0.0383,5.0075,0.0479,-0.0000,0.6844,16532
+recent_typical,0.0721,9.4221,0.0721,0.0009,0.7489,16532

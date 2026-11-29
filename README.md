@@ -27,7 +27,7 @@ ANTHROPIC_API_KEY=your_anthropic_key     # optional; enables the AI explanation
 
 For an Anthropic gateway, set `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` instead of `ANTHROPIC_API_KEY`. Without Anthropic credentials the app still runs; the explanation shows a warning.
 
-**The app expects live EIA data.** Grid demand comes from the EIA and weather from Open-Meteo. The app never substitutes made-up demand. If live data can't be fetched it falls back to a recent cached copy (under 24 hours old, and the badge says "Cached"). If there is no usable cache, the Follow-the-electron page shows an error and the planner uses its static price table.
+**The app expects live EIA data.** "Live" means the latest completed hour EIA has published. For PJM **demand** that is typically 1 to 2 hours behind the clock; PJM's **fuel mix** is published much later (about a day behind when checked on 2026-11-28), so the carbon curve for today is mostly modelled from yesterday's mix and forecast demand, and its label says how many hours are observed. Demand, fuel mix and weather are fetched at most once an hour. Weather comes from Open-Meteo (recent hours plus its forecast). The app never substitutes made-up demand. If live data can't be fetched it falls back to the most recent cached copy (under 24 hours old, and the badge says "Cached"); the cache is used only as a fallback, never ahead of live data. If there is no usable cache, the Follow-the-electron page shows an error and the planner uses its static price table.
 
 ## Run
 
@@ -62,16 +62,17 @@ ui/                    Presentation helpers and copy
   narrate.py             Claude-written explanation of the result
   analogies.py, units.py, content.py   Everyday comparisons, units cheat sheet, explanatory copy
 core/                  Model and business logic (no Streamlit layout)
-  load_model.py          Household "digital twin": appliances and their hourly kW
+  load_model.py          Household "digital twin": three appliances, each with a rated power and daily routines
   home_changes.py        Reschedulable assets and routines; moves energy to a chosen window
   impact.py              Daily cost (time-of-use rate) and CO2 (grid carbon intensity by hour)
   optimize.py            Tries every start hour per routine; picks best by cost, CO2, or both
   contrast.py            Numbers behind the money view's commentary
   grid_state.py          One snapshot of the grid: observed demand, forecast + band, stress level, price curve
+  hourly_context.py      The day's demand, price and carbon by local hour, shared by every page
   grid_data.py           Hourly fuel mix from the EIA API (falls back to grid_mix_cache.json)
   progress.py            Logged "progress" entries (progress.json, gitignored)
 demand/                Demand data layer
-  providers.py           EIA + Open-Meteo live provider with a short-lived disk cache
+  providers.py           EIA + Open-Meteo live provider (and the archived-forecast fetcher), with a disk cache used only as a fallback
   history.py, history/   Committed PJM hourly snapshot used to train the forecasters
   features.py, pricing.py, stress.py, types.py
 forecast/              DemandForecaster interface; naive, regression and gradient-boosting models; time-split evaluation
@@ -101,7 +102,12 @@ Fonts (Barlow Condensed, IBM Plex Sans, IBM Plex Mono) load from Google Fonts in
 
 ```bash
 python scripts/download_history.py       # refresh demand/history/pjm_hourly.csv (needs EIA_API_KEY)
+python scripts/audit_forecast_weather.py  # coverage and error of the archived day-ahead temperature forecasts
 python scripts/evaluate_forecasters.py   # time-split MAPE/RMSE of each forecaster vs. naive baselines
+python scripts/download_fuel_mix.py      # refresh demand/history/pjm_fuel_mix.csv (PJM generation by fuel)
+python scripts/evaluate_fuel_mix.py      # does demand predict carbon intensity? scored on held-out months
+python scripts/download_fuel_costs.py    # monthly delivered gas, coal and petroleum cost for the PJM states (EIA)
+python scripts/evaluate_price_model.py   # the fuel-cost price model; scores it against PJM prices if you add an export
 ```
 
 ## Data sources
@@ -109,7 +115,7 @@ python scripts/evaluate_forecasters.py   # time-split MAPE/RMSE of each forecast
 | Data | Source | Key? | Notes |
 | --- | --- | --- | --- |
 | Hourly PJM demand (and PJM's day-ahead forecast) | [EIA Open Data](https://www.eia.gov/opendata/) `electricity/rto/region-data` | `EIA_API_KEY` (free) | Hourly, UTC. JSON responses are capped at 5,000 rows per request. |
-| Fuel mix | EIA `fuel-type-data` | `EIA_API_KEY` | Last 24 hours, used as the carbon signal. |
+| Fuel mix | EIA `fuel-type-data` (PJM, plus the U.S. total for the power-plant chart) | `EIA_API_KEY` | PJM's last three days, used as the carbon signal; the committed history fits the demand response. |
 | Temperature (recent, forecast, history) | [Open-Meteo](https://open-meteo.com/) | none | Free tier is **non-commercial** and requires CC-BY 4.0 attribution; 10,000 calls/day per IP. |
 
 The default region is PJM (which includes New Jersey). Details, checks and caveats are in [docs/METHODS.md](docs/METHODS.md).
@@ -118,20 +124,20 @@ The default region is PJM (which includes New Jersey). Details, checks and cavea
 
 **Demand and price:** the hourly price used by the planner isn't a fixed table. The forecast says which hours of today will be busiest, and the app's illustrative prices are assigned to hours in that order (same price levels, different timing). If forecasting fails, the fixed table is used.
 
-**Forecasting:** the forecasters are trained on the committed PJM history (`demand/history/pjm_hourly.csv`) and given recent live demand and weather at run time. They predict up to 168 hours ahead with a 90% uncertainty band.
+**Forecasting:** the forecasters are trained on the committed PJM history (`demand/history/pjm_hourly.csv`). At run time they use recent observed demand plus Open-Meteo's temperature forecast for each hour being predicted, so forecast weather does feed the live predictions. Temperature is the simple average of six PJM-area cities (Newark, Philadelphia, Washington, Pittsburgh, Columbus, Chicago), each weighted equally and not by how much electricity it represents. They predict up to 168 hours ahead with a 90% uncertainty band.
 
 **Optimizer:** for each routine, it keeps the run length the same and tries all 24 start hours, scoring each on the app's own rate table and hourly carbon curve. Cheapest minimizes cost, Cleanest minimizes CO2, and Balanced weighs both relative to the naive schedule.
 
 ## Limitations
 
-- Electricity rates and per-fuel emissions factors are **illustrative**, not tied to a real utility or measured data. Their *timing* follows forecast demand, but the dollar levels do not.
-- The carbon signal is the **average** grid mix from the last 24 hours of EIA data (yesterday's pattern), not a forecast and not marginal emissions. If that data is unavailable, a labelled illustrative curve is used.
-- Demand forecasts are validated with observed weather; real-time accuracy will be lower. The forecast's 90% band under-covers (about 75-79%) on the 2025-26 test period because PJM load has been growing. See [docs/METHODS.md](docs/METHODS.md) for results and limits.
+- Electricity rates are **illustrative**, not tied to a real utility. Their *timing* follows forecast demand, but the dollar levels do not. Per-fuel CO2 factors are EIA's published coefficients times EIA's average heat rates (see METHODS). So the dollar and CO2 figures are **modeled, not metered**: they come from modeled appliance schedules, an illustrative rate table and average grid emissions, not from a smart meter or a real bill. Read them as the relative effect of moving a load.
+- The carbon signal is the **average** CO2 intensity of PJM's own fuel mix, not marginal emissions. Hours of today that have already happened use the observed mix; the rest use yesterday's observed mix moved by a measured demand response to today's forecast demand (gas and coal take most extra demand; see METHODS for the test). It counts direct stack emissions only, and leaves out the few percent of generation ("other", storage) with no published factor. If that data is unavailable, it falls back to the last 24 hours' mix, then to a labelled illustrative curve.
+- Demand forecasts are tested on archived day-ahead weather forecasts (and, as an optimistic bound, on observed weather). With forecast weather the gradient-boosting model's error is <!--v:gbm_forecast_mape-->3.36<!--/v-->% against PJM's own <!--v:pjm_mape-->3.48<!--/v-->%, but PJM is better at peak hours. The forecast's 90% band under-covers (about <!--v:coverage_pct_range-->69-81%<!--/v-->) on the 2025-26 test period because PJM load has been growing. See [docs/METHODS.md](docs/METHODS.md) for results and limits.
 - "Progress" entries are modelled plans that you log yourself, not metered savings.
 - Rescheduling **moves** energy use; it doesn't reduce total kWh. Savings are in cost and CO2.
 - The money view's monthly and yearly figures just multiply one day by 30 or 365.
 - The money view uses the static price table (it illustrates the status quo).
-- The household has four appliances and doesn't model a full home.
+- The modeled home has three appliances (lighting, EV charging and the water heater). Each has an assumed power while running and a typical daily schedule (listed with sources in [docs/METHODS.md](docs/METHODS.md)), not measured from a real home. You choose only *when* each routine starts; its length and power are fixed, so shifting never changes the energy used. It is not a full home.
 
 ## Troubleshooting
 

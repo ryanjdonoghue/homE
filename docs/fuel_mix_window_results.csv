@@ -1,0 +1,7 @@
+,2h_window,4h_window
+demand_response_observed_demand,0.7224,0.7252
+demand_response_forecast_demand,0.7255,0.7277
+yesterday,0.7266,0.7284
+recent_typical,0.7230,0.7249
+best_possible,0.7088,0.7140
+fixed_18h,0.7712,0.7879

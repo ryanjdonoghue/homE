@@ -1,12 +1,15 @@
-"""Synthetic household load curve generation.
+"""A small digital twin of a home: three appliances, each with a rated power and daily routines.
 
-Models a house as a small digital twin: a handful of appliances, each with
-its own characteristic hourly draw, combined into one 24-hour household
-load curve. The baseline twin already owns efficient assets — LED
-lighting, an EV charger, a water heater — each running on the naive
-schedule an occupant would use without thinking about grid conditions.
-home_changes.py builds on this by rescheduling *when* an existing
-appliance draws its power, not by swapping in different hardware.
+Every appliance is described by what it needs, not by a made-up hourly curve:
+  * rated_kw   the average power it draws while it is running (a device property, constant)
+  * routines   how many hours each routine runs per day, and when it typically starts
+
+The hourly load curve is derived: rated_kw in the hours a routine is running, zero otherwise. So energy
+is always rated_kw x hours, and moving a routine to a different start hour moves energy without creating
+or destroying any. home_changes.py rescheduling therefore changes *when* an appliance runs, never how much.
+
+The numbers below are documented assumptions (see docs/METHODS.md, "Household model"). The typical start
+times are illustrations, not measured behaviour.
 """
 
 from dataclasses import dataclass, field
@@ -14,18 +17,50 @@ from dataclasses import dataclass, field
 HOURS_IN_DAY = 24
 
 
-@dataclass
-class Appliance:
-    """A single household end-use and its characteristic hourly draw (kW)."""
+def hour_window(start_hour: int, hours: int) -> list[int]:
+    """The `hours` consecutive hours starting at `start_hour`, wrapping past midnight."""
+    return [(start_hour + offset) % HOURS_IN_DAY for offset in range(hours)]
 
-    name: str
-    hourly_kw: list[float]
+
+@dataclass(frozen=True)
+class Run:
+    """One routine: the appliance runs for `hours` consecutive hours starting at `start_hour`."""
+
+    label: str
+    start_hour: int
+    hours: int
 
     def __post_init__(self):
-        if len(self.hourly_kw) != HOURS_IN_DAY:
-            raise ValueError(
-                f"{self.name}: expected {HOURS_IN_DAY} hourly values, got {len(self.hourly_kw)}"
-            )
+        if not 0 <= self.start_hour < HOURS_IN_DAY:
+            raise ValueError(f"{self.label}: start_hour must be 0-{HOURS_IN_DAY - 1}, got {self.start_hour}")
+        if not 1 <= self.hours <= HOURS_IN_DAY:
+            raise ValueError(f"{self.label}: hours must be 1-{HOURS_IN_DAY}, got {self.hours}")
+
+
+@dataclass
+class Appliance:
+    """A household end-use: constant power while running, plus the routines that say when it runs."""
+
+    name: str
+    rated_kw: float  # average power while running
+    runs: list[Run]
+
+    def __post_init__(self):
+        if self.rated_kw <= 0:
+            raise ValueError(f"{self.name}: rated_kw must be positive, got {self.rated_kw}")
+        if not self.runs:
+            raise ValueError(f"{self.name}: needs at least one run")
+
+    @property
+    def hourly_kw(self) -> list[float]:
+        """24 values: rated_kw in each hour any routine is running. One device cannot draw more than its
+        rating, so overlapping routines do not stack (schedules keep routines in separate periods)."""
+        on = {hour for run in self.runs for hour in hour_window(run.start_hour, run.hours)}
+        return [self.rated_kw if hour in on else 0.0 for hour in range(HOURS_IN_DAY)]
+
+    @property
+    def daily_kwh(self) -> float:
+        return sum(self.hourly_kw)
 
 
 @dataclass
@@ -47,55 +82,17 @@ class Household:
 
 
 def baseline_household() -> Household:
-    """A house that already has efficient assets — LED lighting, an EV
-    charger, and a water heater — each left on its default, unoptimized
-    schedule: power drawn whenever the occupant happens to use it, with no
-    regard for grid conditions or time-of-use pricing. home_changes.py
-    changes when these assets run, not what they are.
+    """A home with three efficient assets, each on its naive (unoptimized) schedule: running whenever the
+    occupant happens to use it, with no regard for grid conditions or time-of-use pricing. home_changes.py
+    changes when these run, not what they are.
+
+    Assumptions (docs/METHODS.md, "Household model"):
+      EV charger   Level 1, 1.4 kW (12 A at 120 V), 4 h each evening  -> 5.6 kWh, about 20 miles
+      Water heater electric tank, 4.5 kW element, 1 h morning + 2 h evening -> 13.5 kWh
+      Lighting     LED, 0.3 kW in use, 2 h morning + 4 h evening       -> 1.8 kWh
     """
     house = Household()
-    house.add(Appliance("lighting", _lighting_profile()))
-    house.add(Appliance("water_heater", _water_heater_profile()))
-    house.add(Appliance("ev_charger", _ev_charger_profile()))
-    house.add(Appliance("baseline_plug_load", _baseline_plug_profile()))
+    house.add(Appliance("lighting", 0.3, [Run("Morning routine", 6, 2), Run("Evening routine", 18, 4)]))
+    house.add(Appliance("water_heater", 4.5, [Run("Morning routine", 6, 1), Run("Evening routine", 18, 2)]))
+    house.add(Appliance("ev_charger", 1.4, [Run("Evening charge", 18, 4)]))
     return house
-
-
-def _lighting_profile() -> list[float]:
-    """LEDs, but on a naive schedule: off overnight, a small morning bump,
-    a bigger evening peak right when everyone's home.
-    """
-    return [
-        0.05, 0.05, 0.05, 0.05, 0.05, 0.1,  # 12am-6am
-        0.3, 0.4, 0.2, 0.1, 0.1, 0.1,  # 6am-12pm
-        0.1, 0.1, 0.1, 0.15, 0.3, 0.6,  # 12pm-6pm
-        1.0, 1.2, 1.0, 0.6, 0.3, 0.1,  # 6pm-12am
-    ]
-
-
-def _water_heater_profile() -> list[float]:
-    """An efficient water heater, but reheating right when it's used —
-    morning showers and evening showers/dishwashing.
-    """
-    return [
-        0.11, 0.11, 0.11, 0.11, 0.11, 0.28,
-        0.84, 1.0, 0.56, 0.22, 0.17, 0.17,
-        0.17, 0.17, 0.17, 0.22, 0.34, 0.67,
-        1.0, 0.84, 0.45, 0.22, 0.17, 0.11,
-    ]
-
-
-def _ev_charger_profile() -> list[float]:
-    """A Level 1 (120V) charger, plugged in the moment the car gets home from
-    the evening commute and left to charge — the naive default. About 5.6 kWh
-    a day, roughly a 20-mile commute.
-    """
-    profile = [0.0] * HOURS_IN_DAY
-    for hour in (18, 19, 20, 21):
-        profile[hour] = 1.4
-    return profile
-
-
-def _baseline_plug_profile() -> list[float]:
-    """Refrigeration, standby electronics, etc. — roughly flat all day."""
-    return [0.4] * HOURS_IN_DAY

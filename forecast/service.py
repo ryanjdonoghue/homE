@@ -36,14 +36,21 @@ def get_default_response():
 
 
 @lru_cache(maxsize=1)
-def get_default_wholesale_price():
-    """Forecast demand (MW) -> energy cost ($/MWh): the fuel-cost price model (forecast/price_model.py), fitted on the
-    committed history and priced with the committed monthly fuel costs."""
-    from forecast.evaluate_fuel_mix import load_fuel_mix
+def get_default_rate_fn():
+    """Forecast demand (MW), timezone -> 24 local-hour retail $/kWh: the fuel-cost price model (forecast/price_model.py),
+    priced with the committed monthly fuel costs and scaled to a published tariff gap (demand/pricing.py). The reference
+    swing is the median daily max-min of the model's price over the committed history."""
     from demand.fuel_costs import load_fuel_costs
+    from demand.pricing import retail_rates
+    from demand.types import REGIONS
+    from forecast.evaluate_fuel_mix import load_fuel_mix
     from forecast.price_model import FuelCostPrice
 
     history = load_history()
     model = FuelCostPrice().fit(history["demand_mw"], load_fuel_mix().reindex(history.index))
     costs = load_fuel_costs()
-    return lambda demand: model.price_usd_per_mwh(demand, costs)
+    tz = REGIONS["PJM"].timezone
+    price = model.price_usd_per_mwh(history["demand_mw"].dropna(), costs)
+    day = price.index.tz_convert(tz).date
+    reference_gap = float((price.groupby(day).max() - price.groupby(day).min()).median())
+    return lambda demand, tz_name: retail_rates(model.price_usd_per_mwh(demand, costs), tz_name, reference_gap)

@@ -8,7 +8,8 @@ depends on how high demand is. Two measured ingredients, no assumed supply curve
      at the top of the range petroleum peakers appear.
   2. What each fuel costs per MWh: delivered fuel cost ($/MMBtu, EIA, demand/fuel_costs.py) x average heat rate
      (MMBtu/MWh, EIA Table 8.1, core/impact.py).
-Price($/MWh) = sum over gas, coal, petroleum of (share of the next MW) x (fuel cost per MWh). Fuels with no fuel cost
+Price($/MWh) = sum over gas, coal, petroleum of (share of the next MW) x (fuel cost per MWh), interpolated between
+the bands' centres so it varies smoothly with demand. Fuels with no fuel cost
 (hydro, wind, solar, nuclear, "other") take a share of the next MW at zero cost, which dilutes the price.
 
 What it leaves out, on purpose and in the docs: variable O&M, start-up and no-load costs, congestion and losses,
@@ -22,7 +23,7 @@ import numpy as np
 import pandas as pd
 
 from core.impact import HEAT_RATE_BTU_PER_KWH
-from forecast.fuel_mix import FUELS, LAG, _day_before
+from forecast.fuel_mix import FUELS, _day_before
 
 PRICED_FUELS = ("NG", "COL", "OIL")
 BAND_QUANTILES = (0, 0.2, 0.4, 0.6, 0.8, 0.9, 0.97, 1.0)  # finer at the top, where the peakers are
@@ -61,13 +62,19 @@ class FuelCostPrice:
     def price_usd_per_mwh(self, demand: pd.Series, fuel_costs: pd.DataFrame) -> pd.Series:
         """Fuel-cost price for each hour of `demand` (UTC index). `fuel_costs` holds monthly $/MMBtu in columns NG,
         COL, OIL; an hour in a month newer than the last one published uses the last published month."""
-        assert self.shares is not None, "fit() first"
-        band = self._band(demand)
+        assert self.shares is not None and self.edges is not None, "fit() first"
         months = pd.DatetimeIndex([pd.Timestamp(t.year, t.month, 1, tz="UTC") for t in demand.index.tz_convert("UTC")])
         monthly = fuel_costs.reindex(fuel_costs.index.union(months.unique())).ffill()
-        cost = monthly.loc[months]
-        price = sum(
-            self.shares[fuel].reindex(band.fillna(0).astype(int)).to_numpy() * cost[fuel].to_numpy() * MMBTU_PER_MWH[fuel]
-            for fuel in PRICED_FUELS
-        )
-        return pd.Series(price, index=demand.index, name="usd_per_mwh").where(band.notna())
+        cost_per_mwh = monthly.loc[months, list(PRICED_FUELS)].to_numpy() * np.array([MMBTU_PER_MWH[f] for f in PRICED_FUELS])
+        by_band = cost_per_mwh @ self.shares[list(PRICED_FUELS)].to_numpy().T  # each hour's price if demand sat in band b
+        # Between band centres the price is interpolated, so it rises smoothly with demand instead of jumping at band
+        # edges (a step price cannot tell a day's evening peak from its midday plateau).
+        centres = (self.edges[:-1] + self.edges[1:]) / 2
+        position = np.interp(demand.fillna(centres[0]).to_numpy(dtype=float), centres, np.arange(len(centres)))
+        low = np.floor(position).astype(int).clip(0, len(centres) - 1)
+        high = np.minimum(low + 1, len(centres) - 1)
+        frac = position - low
+        rows = np.arange(len(demand))
+        price = by_band[rows, low] * (1 - frac) + by_band[rows, high] * frac
+        price = np.where(demand.isna().to_numpy(), np.nan, price)
+        return pd.Series(price, index=demand.index, name="usd_per_mwh")

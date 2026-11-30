@@ -12,7 +12,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-from demand.pricing import hourly_profile, retail_rates
+from demand.pricing import hourly_profile
 from demand.providers import DemandProvider
 from demand.history import load_history
 from demand.stress import seasonal_thresholds, stress_fraction, stress_level
@@ -47,7 +47,7 @@ def build_grid_state(
     forecaster: DemandForecaster,
     region: str = "PJM",
     now: pd.Timestamp | None = None,
-    wholesale_price: Callable[[pd.Series], pd.Series] | None = None,  # forecast demand (MW) -> $/MWh
+    rate_fn: Callable[[pd.Series, str], list[float]] | None = None,  # forecast demand (MW), tz -> 24 local-hour $/kWh
 ) -> GridState:
     tz = REGIONS[region].timezone
     now = (now or pd.Timestamp.now(tz="UTC")).floor("h")
@@ -81,7 +81,7 @@ def build_grid_state(
         level=stress_level(current, thresholds),
         fraction=stress_fraction(current, thresholds, floor_mw),
         demand_by_hour=by_hour,
-        rates=retail_rates(wholesale_price(day_forecast.point), tz) if wholesale_price else None,
+        rates=rate_fn(day_forecast.point, tz) if rate_fn else None,
         local_hour=int(now.tz_convert(tz).hour),
         peak_hours=sorted(int(h) for h in np.argsort(by_hour)[-4:]),
     )

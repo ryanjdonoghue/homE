@@ -37,12 +37,23 @@ def format_hour_range(hours: list[int]) -> str:
     return f"{format_hour_ampm(hours[0])}–{format_hour_ampm(hours[-1])}"
 
 
+def delta_style(change: float, decimals: int = 2, unit: str = "") -> dict:
+    """st.metric delta arguments for `change` (+ increase, - decrease): red up for an increase, green down for a
+    decrease, and a gray pill with no arrow when it rounds to zero."""
+    if round(change, decimals) == 0:
+        return {"delta": f"{0:.{decimals}f}{unit}", "delta_color": "off", "delta_arrow": "off"}
+    return {"delta": f"{change:+.{decimals}f}{unit}", "delta_color": "inverse"}
+
+
 def impact_metric(column, good_label: str, bad_label: str, value: float, unit: str) -> None:
     """Metric whose label flips (e.g. saved -> increase) and whose arrow points the way the quantity moves
-    (up = increase, down = decrease), red for an increase and green for a decrease."""
+    (up = increase, down = decrease), red for an increase and green for a decrease; gray with no arrow at zero."""
     amount = f"${abs(value):.2f}" if unit == "$" else f"{abs(value):.2f} {unit}"
-    delta = f"{'-' if value >= 0 else '+'}{amount}"
-    column.metric(good_label if value >= 0 else bad_label, amount, delta, delta_color="inverse")
+    sign = "-" if value >= 0 else "+"
+    if round(value, 2) == 0:
+        column.metric(good_label, amount, **delta_style(0.0))
+        return
+    column.metric(good_label if value >= 0 else bad_label, amount, f"{sign}{amount}", delta_color="inverse")
 
 
 def format_schedule(change, starts: list[int]) -> str:
@@ -131,9 +142,9 @@ def cached_forecaster():
 def _grid_state_cached():
     from demand.providers import get_provider
     from core.grid_state import build_grid_state
-    from forecast.service import get_default_wholesale_price
+    from forecast.service import get_default_rate_fn
 
-    return build_grid_state(get_provider(), cached_forecaster(), wholesale_price=get_default_wholesale_price())
+    return build_grid_state(get_provider(), cached_forecaster(), rate_fn=get_default_rate_fn())
 
 
 def cached_grid_state():
@@ -146,16 +157,6 @@ def cached_grid_state():
     except Exception:  # noqa: BLE001 - the app must keep working with the static price table
         logging.getLogger(__name__).exception("grid state failed to build")
         return None
-
-
-def render_html(html: str, height: int) -> None:
-    """Show a self-contained HTML document (our own generated markup, never user input)."""
-    if hasattr(st, "iframe"):
-        st.iframe(html, height=height)
-    else:
-        import streamlit.components.v1 as components
-
-        components.html(html, height=height)
 
 
 def source_badge(state) -> None:
@@ -214,7 +215,7 @@ def stress_chart(state, hours_each_side: int | None = None) -> None:
     st.altair_chart(alt.layer(*layers).properties(height=320), width="stretch")
     st.caption(
         "Solid blue: forecast, with the shaded 90% band. Dashed black: observed. "
-        "Dotted horizontal lines: this season's 'elevated' (75th percentile) and 'strained' (90th) demand."
+        "Dotted horizontal lines: this month's 'elevated' (75th percentile) and 'strained' (90th) demand, from the past years' demand in the previous, current and next month."
     )
 
 

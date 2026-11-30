@@ -4,20 +4,24 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from demand.pricing import RETAIL_ADDER_USD_PER_KWH, SPREAD_FACTOR, hourly_profile, retail_rates
-from demand.stress import seasonal_thresholds, shift_effect, stress_fraction, stress_level
+from demand.pricing import MAX_SEVERITY, MIN_SEVERITY, OFFPEAK_USD_PER_KWH, PEAK_GAP_USD_PER_KWH, hourly_profile, retail_rates
+from demand.stress import seasonal_thresholds, stress_fraction, stress_level
 from core.home_changes import CHANGES
 from core.impact import RATE_USD_PER_KWH, financial_impact
 from core.load_model import baseline_household
 from core.optimize import optimization_options
 
 
-def test_retail_rates_keep_the_day_mean_and_magnify_the_swing():
+def test_retail_rates_span_the_tariff_gap_on_a_typical_day_and_scale_with_severity():
     idx = pd.date_range("2026-07-01 04:00", periods=24, freq="h", tz="UTC")
-    wholesale = pd.Series(np.arange(24) * 1.0 + 30, index=idx)
-    rates = retail_rates(wholesale, "America/New_York")
-    assert sum(rates) / 24 == pytest.approx(RETAIL_ADDER_USD_PER_KWH + wholesale.mean() / 1000)
-    assert rates[23] - rates[0] == pytest.approx(SPREAD_FACTOR * 23 / 1000)
+    wholesale = pd.Series(np.arange(24) * 1.0 + 30, index=idx)  # a 23 $/MWh swing
+    typical = retail_rates(wholesale, "America/New_York", reference_gap_usd_per_mwh=23.0)
+    assert min(typical) == pytest.approx(OFFPEAK_USD_PER_KWH) and max(typical) == pytest.approx(OFFPEAK_USD_PER_KWH + PEAK_GAP_USD_PER_KWH)
+    calm = retail_rates(wholesale, "America/New_York", reference_gap_usd_per_mwh=230.0)  # a swing 10x smaller than usual
+    assert max(calm) - min(calm) == pytest.approx(PEAK_GAP_USD_PER_KWH * MIN_SEVERITY)
+    busy = retail_rates(wholesale, "America/New_York", reference_gap_usd_per_mwh=2.3)
+    assert max(busy) - min(busy) == pytest.approx(PEAK_GAP_USD_PER_KWH * MAX_SEVERITY)
+    assert retail_rates(pd.Series(40.0, index=idx), "America/New_York", 23.0) == [OFFPEAK_USD_PER_KWH] * 24
 
 
 def test_hourly_profile_maps_to_local_hours():
@@ -37,23 +41,6 @@ def test_stress_levels_and_fraction():
     assert stress_level(thresholds[1] + 1, thresholds) == "strained"
     assert stress_fraction(thresholds[1] * 2, thresholds, 0.0) == 1.0
     assert stress_fraction(-5, thresholds, 0.0) == 0.0
-
-
-def test_shift_effect_counts_only_peak_hours():
-    demand = [100.0] * 24
-    for h in (17, 18, 19, 20):
-        demand[h] = 150.0
-    before = [0.5] * 24
-    after = list(before)
-    for h in (17, 18, 19, 20):
-        before[h] = 2.0
-        after[h] = 0.5
-    after[2] += 1.5  # energy moved overnight
-    effect = shift_effect(demand, before, after)
-    assert effect.peak_hours == [17, 18, 19, 20]
-    assert effect.peak_kw_avoided == pytest.approx(1.5)
-    assert effect.kwh_moved_out_of_peak == pytest.approx(6.0)
-    assert effect.avoided_mw_if_homes(100_000) == pytest.approx(150.0)
 
 
 def test_financial_impact_requires_a_rate_curve():

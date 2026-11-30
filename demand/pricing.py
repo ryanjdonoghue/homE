@@ -1,8 +1,9 @@
 """Hourly retail price derived from forecast demand.
 
-Forecast demand -> which fuels supply the next MW (forecast/price_model.py) -> their fuel cost ($/MWh) ->
-retail rate = a fixed adder + that energy cost, with its hourly swing magnified (SPREAD_FACTOR). The adder stands in for everything the energy cost leaves out
-(delivery, taxes, margin); it is the same in every hour, so it does not change which hours are cheaper.
+Forecast demand -> which fuels supply the next MW (forecast/price_model.py) -> their fuel cost ($/MWh) -> the day's
+hourly price shape and how big its swing is against a typical day -> scaled to a published retail time-of-use gap.
+The fuel-cost model leaves out capacity, transmission and scarcity costs, which are most of a real peak/off-peak gap,
+so its own swing is far smaller than a retail tariff's; the calibration below closes that gap with a cited number.
 """
 
 from __future__ import annotations
@@ -13,7 +14,7 @@ from demand.features import local_calendar
 
 
 def hourly_profile(point_mw: pd.Series, tz: str) -> list[float]:
-    """24 local-hour-of-day demand values (mean if the series spans more than one day)."""
+    """24 local-hour-of-day values (mean if the series spans more than one day)."""
     hours = local_calendar(point_mw.index, tz)["hour"].to_numpy()
     grouped = point_mw.groupby(hours).mean().reindex(range(24))
     if grouped.isna().any():
@@ -21,15 +22,23 @@ def hourly_profile(point_mw: pd.Series, tz: str) -> list[float]:
     return grouped.tolist()
 
 
-RETAIL_ADDER_USD_PER_KWH = 0.10  # assumption: flat non-energy part of a residential rate (see docs/ASSUMPTIONS.md)
-# Assumption: the fuel-cost model omits scarcity and congestion pricing, so it understates how far real prices swing
-# between quiet and busy hours. Its hourly deviation from the day's average is multiplied by this factor.
-SPREAD_FACTOR = 5.0
+# Calibration to a regulated Maryland retail time-of-use tariff in PJM territory: BGE Standard Offer Service, Schedule RL
+# (supply + transmission, September 2025): off-peak 12.750 cents/kWh, on-peak 22.388 cents/kWh. See docs/ASSUMPTIONS.md.
+OFFPEAK_USD_PER_KWH = 0.12750
+PEAK_GAP_USD_PER_KWH = 0.22388 - OFFPEAK_USD_PER_KWH
+# A day's gap is the tariff's gap times how big that day's modelled price swing is relative to a typical day, within bounds
+# (PJM's market monitor reports on-/off-peak price ratios from about 1.3 in winter to about 2 in summer).
+MIN_SEVERITY, MAX_SEVERITY = 0.25, 2.0
 
 
-def retail_rates(wholesale_usd_per_mwh: pd.Series, tz: str) -> list[float]:
-    """24 local-hour $/kWh values from an hourly wholesale energy cost ($/MWh) for one day: the day's average cost
-    plus SPREAD_FACTOR times each hour's deviation from it, plus the flat adder."""
+def retail_rates(wholesale_usd_per_mwh: pd.Series, tz: str, reference_gap_usd_per_mwh: float) -> list[float]:
+    """24 local-hour $/kWh values for one day. The fuel-cost model says which hours are dearer (its shape) and how
+    big the day's swing is compared with a typical day (`reference_gap`, the median daily max-min of the model's
+    price over history). The level and size of the gap come from the tariff above: a typical day spans exactly the
+    tariff's off-peak to on-peak gap; calmer or busier days scale it between MIN_SEVERITY and MAX_SEVERITY."""
     by_hour = hourly_profile(wholesale_usd_per_mwh, tz)
-    mean = sum(by_hour) / 24
-    return [RETAIL_ADDER_USD_PER_KWH + (mean + SPREAD_FACTOR * (w - mean)) / 1000 for w in by_hour]
+    low, gap = min(by_hour), max(by_hour) - min(by_hour)
+    if gap <= 1e-9:
+        return [OFFPEAK_USD_PER_KWH] * 24
+    severity = min(max(gap / reference_gap_usd_per_mwh, MIN_SEVERITY), MAX_SEVERITY)
+    return [OFFPEAK_USD_PER_KWH + PEAK_GAP_USD_PER_KWH * severity * (w - low) / gap for w in by_hour]

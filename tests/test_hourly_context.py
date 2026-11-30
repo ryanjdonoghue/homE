@@ -21,7 +21,7 @@ from core.optimize import optimization_options
 from demand.history import load_history
 from forecast.gbm import GradientBoostingForecaster
 from core.grid_state import build_grid_state
-from forecast.service import get_default_wholesale_price
+from forecast.service import get_default_rate_fn
 from history_provider import HistoryProvider
 
 MIX = {hour: {"NG": 100.0, "NUC": 50.0} for hour in range(24)}  # a flat mix of gas and nuclear
@@ -34,7 +34,7 @@ def state():
     model = GradientBoostingForecaster(max_iter=60).fit(train)
     cal = history.loc[(history.index >= pd.Timestamp("2024-06-01", tz="UTC")) & (history.index < pd.Timestamp("2025-01-01", tz="UTC"))]
     model.calibrate(history.loc[history.index >= pd.Timestamp("2024-05-01", tz="UTC")], cal.index)
-    return build_grid_state(HistoryProvider(), model, now=pd.Timestamp("2026-07-15 21:30", tz="UTC"), wholesale_price=get_default_wholesale_price())
+    return build_grid_state(HistoryProvider(), model, now=pd.Timestamp("2026-07-15 21:30", tz="UTC"), rate_fn=get_default_rate_fn())
 
 
 def test_normal_case_uses_demand_shaped_rates_and_live_mix(state):

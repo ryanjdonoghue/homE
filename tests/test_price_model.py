@@ -39,14 +39,24 @@ def test_shares_sum_to_at_most_one_and_oil_appears_only_at_high_demand():
 def test_price_is_share_times_fuel_cost_times_heat_rate():
     demand, mix = synthetic()
     model = FuelCostPrice().fit(demand, mix)
-    hour = demand.iloc[[100]]
-    band = int(model._band(hour).iloc[0])
+    band = 2
+    hour = pd.Series([(model.edges[band] + model.edges[band + 1]) / 2], index=demand.index[[100]])  # a band's centre
     month = hour.index[0].month
     expected = sum(
         model.shares.loc[band, f] * COSTS.loc[pd.Timestamp(2025, month, 1, tz="UTC"), f] * MMBTU_PER_MWH[f]
         for f in ("NG", "COL", "OIL")
     )
     assert model.price_usd_per_mwh(hour, COSTS).iloc[0] == pytest.approx(expected)
+
+
+def test_price_moves_smoothly_between_two_band_centres():
+    demand, mix = synthetic()
+    model = FuelCostPrice().fit(demand, mix)
+    idx = pd.date_range("2025-01-01", periods=3, freq="h", tz="UTC")
+    centres = (model.edges[:-1] + model.edges[1:]) / 2
+    ends = model.price_usd_per_mwh(pd.Series([centres[1], centres[2], centres[1]], index=idx), COSTS)
+    middle = model.price_usd_per_mwh(pd.Series([(centres[1] + centres[2]) / 2], index=idx[:1]), COSTS).iloc[0]
+    assert middle == pytest.approx((ends.iloc[0] + ends.iloc[1]) / 2)
 
 
 def test_heat_rates_are_the_cited_values_in_mmbtu_per_mwh():
@@ -60,7 +70,6 @@ def test_costlier_gas_raises_the_price_and_a_newer_month_reuses_the_last_publish
     feb = demand[demand.index.month == 2].iloc[:50]
     assert model.price_usd_per_mwh(feb, COSTS).mean() != model.price_usd_per_mwh(jan, COSTS).mean()
     april = demand[demand.index.month == 4].iloc[:24]  # beyond the last published month (February)
-    last = pd.DataFrame(COSTS.iloc[[-1]].to_numpy().repeat(len(april), axis=0), columns=COSTS.columns, index=april.index)
     flat = pd.DataFrame(COSTS.iloc[-1].to_dict(), index=pd.DatetimeIndex([pd.Timestamp("2025-04-01", tz="UTC")]))
     assert model.price_usd_per_mwh(april, COSTS).to_numpy() == pytest.approx(model.price_usd_per_mwh(april, flat).to_numpy())
 

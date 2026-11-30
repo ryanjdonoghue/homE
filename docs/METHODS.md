@@ -66,8 +66,8 @@ Interface: `DemandForecaster.predict(region, start, horizon_hours)` returns a po
 ### Validation protocol and results
 
 Time-based split, never random: **train** 2019-2023 (observed temperature), **calibrate** 2024-02-01 to
-2024-12-31, **test** 2025-01-01 to 2026-11-20 (16,463 hours where every model, the actual and the forecast
-temperature are available; every test month is fully covered by the forecast archive). Run:
+2025-10-31, **test** 2025-11-01 to 2026-10-31, one full recent year (8,712 of its 8,760 hours, where every model, the
+actual and the forecast temperature are available; every test month is fully covered by the forecast archive). Run:
 `python scripts/evaluate_forecasters.py` (writes `docs/forecast_results.csv`).
 
 Each weather-using model is scored twice. **Observed** weather hands it the temperature that actually
@@ -77,25 +77,27 @@ uncertainty band is calibrated under the same weather it is scored with.
 
 | Model | Weather | MAPE % | RMSE (MW) | Peak-hours MAPE % (top 5% of hours) | 90% band coverage |
 | --- | --- | --- | --- | --- | --- |
-| Naive, same hour yesterday | none | 4.99 | 6,544 | 5.15 | 0.90 |
-| Naive, same hour last week | none | 8.57 | 11,778 | 12.58 | 0.90 |
-| Regression baseline | observed | 4.25 | 5,170 | 4.78 | 0.78 |
-| Regression baseline | forecast | 4.41 | 5,569 | 5.55 | 0.81 |
-| Gradient boosting | observed | 3.25 | 4,124 | 4.20 | 0.72 |
-| **Gradient boosting** | **forecast** | 3.36 | 4,306 | 3.89 | 0.69 |
-| PJM's own day-ahead forecast (reference) | its own | 3.48 | 4,243 | 3.25 | n/a |
+| Naive, same hour yesterday | none | 5.22 | 6,888 | 5.45 | 0.88 |
+| Naive, same hour last week | none | 8.73 | 11,952 | 13.58 | 0.91 |
+| Regression baseline | observed | 4.77 | 5,683 | 5.24 | 0.78 |
+| Regression baseline | forecast | 4.90 | 6,192 | 6.33 | 0.78 |
+| Gradient boosting | observed | 3.69 | 4,608 | 4.90 | 0.71 |
+| **Gradient boosting** | **forecast** | 3.75 | 4,741 | 4.41 | 0.73 |
+| PJM's own day-ahead forecast (reference) | its own | 3.50 | 4,323 | 3.30 | n/a |
 
 How to read this honestly:
 
 1. Both models beat both naive baselines on MAPE and RMSE, with either kind of weather.
-2. **The like-for-like row is gradient boosting with forecast weather.** It scores 3.36% against PJM's 3.48%,
-   a narrow margin on one test period, and PJM's RMSE is slightly lower (4,243 vs 4,306 MW). Using forecast
-   instead of observed temperature costs the GBM about 0.1 point of MAPE (the regression about 0.15).
+2. **The like-for-like row is gradient boosting with forecast weather.** It scores 3.75% against PJM's 3.50%:
+   PJM is a little better on this latest year (RMSE 4,323 vs 4,741 MW). On the earlier, longer test window
+   (2025-01 to 2026-11) the GBM was narrowly ahead, 3.36% vs 3.48%; the difference is the latest year's faster load
+   growth (see item 4). Using forecast instead of observed temperature costs the GBM about 0.06 point of MAPE
+   (the regression about 0.13).
    The forecast temperature is the six-city mean from one weather model, so it is not necessarily what PJM
-   used. PJM is clearly better in the peak hours (3.25% vs 3.89%), which matter most for this app.
+   used. PJM is clearly better in the peak hours (3.30% vs 4.41%), which matter most for this app.
 3. The naive lag-24 baseline is slightly generous to naive: a true day-ahead forecast would not
    know the earlier part of "yesterday" at issue time.
-4. **The 90% band under-covers** (0.69-0.81 for the models, against a 0.90 target). Cause: demand drifted
+4. **The 90% band under-covers** (0.71-0.78 for the models, against a 0.90 target). Cause: demand drifted
    upward relative to the GBM. Its mean log error (forecast weather, `yearly_bias()` in `forecast/evaluate.py`)
    was -1.38% in 2024 (the calibration year, February on), +0.88% in 2025 and +3.24% in 2026 (actual
    above predicted). That is consistent with recent load growth in PJM, but I did not verify the cause. Trees

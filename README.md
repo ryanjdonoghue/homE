@@ -22,6 +22,23 @@ Following the bill-only schedule gives up 0.65 lb of CO2 a day against the clean
 
 These are one-off model runs on the committed history, not what the app shows today: each day is a 6 AM local snapshot, the forecaster had not seen those days in training, and every figure is relative to the assumed naive schedule and price in [docs/ASSUMPTIONS.md](docs/ASSUMPTIONS.md). Emissions are average, not marginal, and nothing here is metered.
 
+## Forecast accuracy
+
+The gradient-boosting demand forecast drives both price and emissions, so its error matters. Tested on a full year it had never seen (Nov 1, 2025 to Oct 31, 2026; 8,712 hours scored), with the day-ahead temperature forecast the live app uses. Trained on 2019-2023, uncertainty band calibrated on 2024-02 to 2025-10.
+
+| Forecast | Average error (MAPE) | Typical miss (RMSE) | Error at the busiest 5% of hours | Share of hours inside its 90% band |
+|---|---|---|---|---|
+| Past day (same hour yesterday) | 5.22% | 6,888 MW | 5.45% | 88% |
+| Regression | 4.90% | 6,192 MW | 6.33% | 78% |
+| **Gradient boosting (the app)** | **3.75%** | **4,741 MW** | **4.41%** | 73% |
+| PJM's own day-ahead forecast (reference) | 3.50% | 4,323 MW | 3.30% | n/a |
+
+- The gradient-boosting forecast has about 28% less error than the past-day baseline and about 23% less than regression.
+- PJM's own forecast is still slightly better overall and clearly better at peak hours, which matter most for this app.
+- The band is meant to cover 90% of hours but covers about 73%: demand has grown faster than the model learned (mean error +3.2% in 2026, actual above predicted), so treat the band as too narrow.
+- Using observed instead of forecast temperature would give 3.69% (an optimistic bound, since nobody has tomorrow's weather in advance).
+- Earlier, on 2025-01 to 2026-11, the same model scored 3.36% against PJM's 3.48%. The latest year is harder, which is why it moved. Results are in `docs/forecast_results.csv`; rerun with `python scripts/evaluate_forecasters.py`.
+
 ## Setup
 
 Requires Python 3.10+.
@@ -149,7 +166,7 @@ The default region is PJM (which includes New Jersey). Details, checks and cavea
 
 - Electricity rates are **modelled**, not tied to a real utility: the hours' order and day-to-day swing come from a forecast-driven fuel-cost model, scaled to one published BGE time-of-use tariff (see docs/ASSUMPTIONS.md). Per-fuel CO2 factors are EIA's published coefficients times EIA's average heat rates (see METHODS). So the dollar and CO2 figures are **modeled, not metered**: they come from modeled appliance schedules, a modelled rate and average grid emissions, not from a smart meter or a real bill. Read them as the relative effect of moving a load.
 - The carbon signal is the **average** CO2 intensity of PJM's own fuel mix, not marginal emissions. Hours of today that have already happened use the observed mix; the rest use yesterday's observed mix moved by a measured demand response to today's forecast demand (gas and coal take most extra demand; see METHODS for the test). It counts direct stack emissions only, and leaves out the few percent of generation ("other", storage) with no published factor. If the forecast-adjusted curve is unavailable, it falls back to the last 24 hours' mix.
-- Demand forecasts are tested on archived day-ahead weather forecasts (and, as an optimistic bound, on observed weather). With forecast weather the gradient-boosting model's error is 3.36% against PJM's own 3.48%, but PJM is better at peak hours. The forecast's 90% band under-covers (about 69-81%) on the 2025-26 test period because PJM load has been growing. See [docs/METHODS.md](docs/METHODS.md) for results and limits.
+- Demand forecasts are tested on archived day-ahead weather forecasts (and, as an optimistic bound, on observed weather), over the most recent full year. With forecast weather the gradient-boosting model's error is 3.75% against PJM's own 3.50%, and PJM is better at peak hours (3.30% vs 4.41%). The forecast's 90% band covers only about 73% of hours because PJM load has been growing faster than the model learned. See [docs/METHODS.md](docs/METHODS.md) for results and limits.
 - **Second-order effects (herding).** The app treats the grid as unaffected by its users (a price-taker assumption). If many users get the same recommendation, they pile into the same cheap, clean hours and move the peak instead of flattening it, as route-recommenders can do to traffic. A one-off test on the model, in which every home takes the Cheapest schedule and the price model is re-run on the changed demand: on Sept 1, 2026, each million homes shifts about 4.1 GW of load; the per-home saving falls from $1.66 a day (no one else shifts) to $1.48 at 1 million homes, $0.42 at 5 million and below zero at 10 million. On Jul 3, 2026 it is below zero by 5 million homes, and at 10 million the day's peak moves to 1 PM and rises from 144.5 to 162.7 GW. This is a worst case (everyone picks the same schedule, carbon not re-modelled), but it is why a real deployment would need a global optimisation across users, for example staggering recommended windows or a shared capacity limit per hour. The app does not do that.
 - Rescheduling **moves** energy use; it doesn't reduce total kWh. Savings are in cost and CO2.
 - The money view's monthly and yearly figures just multiply one day by 30 or 365.

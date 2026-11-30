@@ -2,8 +2,8 @@
 
 Split (no shuffling; each slice is strictly later than the previous):
   train        2019-01-01 .. 2023-12-31   fit the model (on observed ERA5 temperature)
-  calibration  2024-02-01 .. 2024-12-31   learn the uncertainty band
-  test         2025-01-01 .. end of data  report metrics
+  calibration  2024-02-01 .. 2025-10-31   learn the uncertainty band
+  test         2025-11-01 .. 2026-10-31   report metrics: one full, most recent year (all four seasons)
 Calibration starts in February 2024 because Open-Meteo's archived day-ahead temperature forecast is only
 dependable from then (see docs/METHODS.md, "Forecast archive audit"); the test window is fully covered.
 
@@ -30,7 +30,9 @@ from forecast.naive import NaiveForecaster
 
 TRAIN_END = pd.Timestamp("2024-01-01", tz="UTC")
 CAL_START = pd.Timestamp("2024-02-01", tz="UTC")
-CAL_END = pd.Timestamp("2025-01-01", tz="UTC")
+CAL_END = pd.Timestamp("2025-01-01", tz="UTC")  # default end of calibration; also where the fuel-mix evaluation tests from
+TEST_START = pd.Timestamp("2025-11-01", tz="UTC")  # the forecaster comparison tests on this full year
+TEST_END = pd.Timestamp("2026-11-01", tz="UTC")
 
 
 @dataclass
@@ -40,11 +42,15 @@ class Splits:
     test: pd.DataFrame
 
 
-def split_history(history: pd.DataFrame) -> Splits:
+def split_history(history: pd.DataFrame, test_start: pd.Timestamp = CAL_END, test_end: pd.Timestamp | None = None) -> Splits:
+    """Train before TRAIN_END, calibrate from CAL_START to `test_start`, test from `test_start` (to `test_end` if given)."""
+    test = history.index >= test_start
+    if test_end is not None:
+        test &= history.index < test_end
     return Splits(
         history.loc[history.index < TRAIN_END],
-        history.loc[(history.index >= CAL_START) & (history.index < CAL_END)],
-        history.loc[history.index >= CAL_END],
+        history.loc[(history.index >= CAL_START) & (history.index < test_start)],
+        history.loc[test],
     )
 
 
@@ -77,7 +83,7 @@ def _band_stats(actual: pd.Series, frame: pd.DataFrame, row: dict) -> None:
 def evaluate(history: pd.DataFrame | None = None, models: list[DemandForecaster] | None = None) -> pd.DataFrame:
     """One row per (model, weather): MAPE %, RMSE MW, peak-hour MAPE, interval coverage and width."""
     history = load_history() if history is None else history
-    splits = split_history(history)
+    splits = split_history(history, TEST_START, TEST_END)
     models = models or build_models()
     # Context so lags are available at the very start of each scored slice.
     test_context = pd.concat([splits.calibration.iloc[-24 * 21 :], splits.test])

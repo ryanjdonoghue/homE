@@ -87,12 +87,12 @@ def baseline_household() -> Household:
     changes when these run, not what they are.
 
     Assumptions (docs/METHODS.md, "Household model"):
-      EV charger   Level 1, 1.4 kW (12 A at 120 V), 4 h each evening  -> 5.6 kWh, about 20 miles
-      Water heater electric tank, 4.5 kW element, 1 h morning + 2 h evening -> 13.5 kWh
+      EV charger   Level 1, 1.4 kW (12 A at 120 V), 6 h each evening  -> 8.4 kWh, about 30 miles (3.60 mi/kWh)
+      Water heater electric tank, 2.4 kW average while heating, 1 h morning + 2 h evening -> 7.2 kWh (2,628 kWh/yr)
       Lighting     LED, 0.3 kW in use, 2 h morning + 4 h evening       -> 1.8 kWh
     """
     house = Household()
     house.add(Appliance("lighting", 0.3, [Run("Morning routine", 6, 2), Run("Evening routine", 18, 4)]))
-    house.add(Appliance("water_heater", 4.5, [Run("Morning routine", 6, 1), Run("Evening routine", 18, 2)]))
-    house.add(Appliance("ev_charger", 1.4, [Run("Evening charge", 18, 4)]))
+    house.add(Appliance("water_heater", 2.4, [Run("Morning routine", 6, 1), Run("Evening routine", 18, 2)]))
+    house.add(Appliance("ev_charger", 1.4, [Run("Evening charge", 18, 6)]))
     return house

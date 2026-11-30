@@ -22,6 +22,6 @@ ENERGY_UNITS = [
 
 WORKED_EXAMPLE = (
     "**Power x time = energy.** This app's EV charger draws 1.4 kW. "
-    "Run for 4 hours, that's 1.4 kW x 4 h = 5.6 kWh, which is the number your bill counts. "
-    "Moving the charge to a different hour changes *when* those 5.6 kWh are used, not how many."
+    "Run for 6 hours, that's 1.4 kW x 6 h = 8.4 kWh, which is the number your bill counts. "
+    "Moving the charge to a different hour changes *when* those 8.4 kWh are used, not how many."
 )

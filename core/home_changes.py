@@ -8,7 +8,6 @@ believable.
 """
 
 from copy import deepcopy
-from copy import deepcopy
 from dataclasses import dataclass
 
 from core.load_model import HOURS_IN_DAY, Household, Run, baseline_household, hour_window
@@ -23,8 +22,7 @@ class ScheduleSegment:
 
     label: str
     hours: int  # fixed run length: what the task needs
-    naive_start: int  # typical start time (the naive schedule)
-    default_start_hour: int  # where the start-time slider begins
+    naive_start: int  # typical start time (the naive schedule); also where the start-time slider begins
     # The window a rescheduled run must stay inside (no wrapping): morning routines stay before noon,
     # evening routines after it. None = anywhere (a run may wrap past midnight).
     period: tuple[int, int] | None = None
@@ -73,11 +71,11 @@ class ScheduleChange:
         return twin
 
 
-def _segments(appliance_name: str, setup: dict[str, tuple[int, tuple[int, int] | None]]) -> list[ScheduleSegment]:
-    """Build segments from the appliance's own routines, adding each one's slider default and period."""
+def _segments(appliance_name: str, periods: dict[str, tuple[int, int] | None]) -> list[ScheduleSegment]:
+    """Build segments from the appliance's own routines, adding each one's allowed period."""
     appliance = next(a for a in baseline_household().appliances if a.name == appliance_name)
     return [
-        ScheduleSegment(run.label, run.hours, run.start_hour, *setup[run.label])
+        ScheduleSegment(run.label, run.hours, run.start_hour, periods[run.label])
         for run in appliance.runs
     ]
 
@@ -87,18 +85,18 @@ CHANGES = [
         name="EV charging",
         description="Move car charging away from right-after-work to a window you choose.",
         appliance_name="ev_charger",
-        segments=_segments("ev_charger", {"Evening charge": (23, None)}),
+        segments=_segments("ev_charger", {"Evening charge": None}),
     ),
     ScheduleChange(
         name="Water heater",
         description="Use a timer to pre-heat water in windows you choose instead of reheating at peak usage times.",
         appliance_name="water_heater",
-        segments=_segments("water_heater", {"Morning routine": (2, MORNING), "Evening routine": (21, EVENING)}),
+        segments=_segments("water_heater", {"Morning routine": MORNING, "Evening routine": EVENING}),
     ),
     ScheduleChange(
         name="Lighting",
         description="Use smart lighting to move usage in each routine into a window you choose.",
         appliance_name="lighting",
-        segments=_segments("lighting", {"Morning routine": (5, MORNING), "Evening routine": (17, EVENING)}),
+        segments=_segments("lighting", {"Morning routine": MORNING, "Evening routine": EVENING}),
     ),
 ]

@@ -62,7 +62,7 @@ def optimize_change(
     Routines draw from separate hours and costs add up, so each is optimized
     independently while the others stay at their defaults.
     """
-    starts = [segment.default_start_hour for segment in change.segments]
+    starts = [segment.naive_start for segment in change.segments]
     for index, segment in enumerate(change.segments):
         candidates = []
         for start in segment.start_hours():
@@ -73,7 +73,7 @@ def optimize_change(
         # Scale each goal across this routine's own candidates (0 = best, 1 = worst), so the
         # weight blends them evenly instead of the larger-swinging goal always winning.
         costs, co2s = [c[1] for c in candidates], [c[2] for c in candidates]
-        best_start, best_score = segment.default_start_hour, None
+        best_start, best_score = segment.naive_start, None
         for start, cost, lb in candidates:
             score = weight * _scaled(cost, costs) + (1 - weight) * _scaled(lb, co2s)
             if best_score is None or score < best_score - 1e-12:

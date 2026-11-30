@@ -51,7 +51,7 @@ def test_overlapping_routines_never_exceed_the_rated_power():
 
 def test_each_appliance_has_its_documented_daily_energy():
     """The assumptions in docs/METHODS.md: rated power x hours of use per day."""
-    expected = {"ev_charger": 1.4 * 4, "water_heater": 4.5 * 3, "lighting": 0.3 * 6}
+    expected = {"ev_charger": 1.4 * 6, "water_heater": 2.4 * 3, "lighting": 0.3 * 6}
     house = baseline_household()
     assert {a.name: a.daily_kwh for a in house.appliances} == pytest.approx(expected)
     assert len(house.appliances) == 3
@@ -74,11 +74,11 @@ def test_optimized_starts_stay_in_their_period(change):
 
 def test_asset_daily_costs_follow_from_the_assumptions():
     """Cost = energy x the illustrative time-of-use rate at the naive hours. These ranges are model outputs, not
-    measurements: the water heater is high because all 13.5 kWh runs in two routines and the evening one sits in
+    measurements: the water heater is high because all 7.2 kWh runs in two routines and the evening one sits in
     the app's peak-rate hours."""
     costs = {
         c.name: sum(k * r for k, r in zip(c.asset_curve(baseline_household()), RATE_USD_PER_KWH)) for c in CHANGES
     }
     assert 1.5 <= costs["EV charging"] <= 2.5
-    assert 3.5 <= costs["Water heater"] <= 4.5
+    assert 1.8 <= costs["Water heater"] <= 2.6
     assert 0.3 <= costs["Lighting"] <= 0.8

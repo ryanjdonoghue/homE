@@ -2,11 +2,25 @@
 
 A Streamlit app that shows how *when* a household uses electricity changes its cost and its carbon emissions. Pick a home asset (EV charger, water heater, lighting), shift its schedule by hand or let the app optimize it, and see the dollar and CO2 impact next to the current U.S. grid mix.
 
-The app has three pages:
+The app has three pages, in story order: see the grid, plan a day, then see what a money-only view hides.
 
-- **Plan your home** (default): walks through the house in order, from the driveway (EV charging) to the living spaces (lighting) to the utility room (water heater). Each stop has an **Optimize** option (Cheapest / Balanced / Cleanest), sliders, a naive-vs-yours load chart and cost and CO2 impact with everyday analogies. A final whole-house summary adds the combined impact, a Cheapest / Balanced / Cleanest comparison and an energy-units cheat sheet.
-- **Follow the electron**: follows power from the plant down to the home, stage by stage. The power-plant stage uses the national (lower-48) fuel mix; the stages after it use PJM region demand, with a demand-vs-forecast "grid stress" chart (12 hours back, 12 ahead), an uncertainty band and short skippable learning cards.
+- **Follow the electron** (default, the start of the story): follows power from the plant down to the home, stage by stage. The power-plant stage uses the national (lower-48) fuel mix; the stages after it use PJM region demand, with a demand-vs-forecast "grid stress" chart (12 hours back, 12 ahead), an uncertainty band and short skippable learning cards.
+- **Plan your home**: walks through the house in order, from the driveway (EV charging) to the living spaces (lighting) to the utility room (water heater). Each stop has an **Optimize** option (Cheapest / Balanced / Cleanest), sliders, a naive-vs-yours load chart and cost and CO2 impact with everyday analogies. A final whole-house summary adds the combined impact, a Cheapest / Balanced / Cleanest comparison and an energy-units cheat sheet.
 - **The money view**: the savings-only framing most energy tools use, with **What's missing?** toggles that reveal what a money-only view leaves out (unchanged kWh, CO2, grid carbon intensity, the assumed rate plan).
+
+## Why this exists: a peak day
+
+On a hot summer day, the cheapest schedule and the cleanest schedule are different schedules. Sept 1, 2026 (PJM peak demand 144.6 GW), all three appliances, one day:
+
+| Schedule | Money saved per day | CO2 avoided per day | Grid demand when it runs |
+|---|---|---|---|
+| Cheapest | $1.66 | 0.52 lb | 107.0 GW |
+| Balanced | $1.55 | 1.06 lb | 108.7 GW |
+| Cleanest | $0.78 | 1.16 lb | 118.9 GW |
+
+Following the bill-only schedule gives up 0.65 lb of CO2 a day against the cleanest one, in return for $0.87 more a day. Over a year (348 days from Dec 2025 to mid-Nov 2026, scaled to 365), the cheapest schedule saves about $430 and avoids about 95 lb of CO2; the cleanest saves about $151 and avoids about 418 lb. Choosing clean costs about $279 a year for about 323 lb of extra CO2 avoided. On 116 of those 348 days, the cheapest schedule emits more CO2 than the naive one (31 of 92 summer days), and on 340 of 348 days the cleanest schedule runs when the grid is busier. The app lets the user make that choice; it never imposes it.
+
+These are one-off model runs on the committed history, not what the app shows today: each day is a 6 AM local snapshot, the forecaster had not seen those days in training, and every figure is relative to the assumed naive schedule and price in [docs/ASSUMPTIONS.md](docs/ASSUMPTIONS.md). Emissions are average, not marginal, and nothing here is metered.
 
 ## Setup
 
@@ -51,7 +65,7 @@ app_pages/             The pages
   money_view.py          The money view
 ui/                    Presentation helpers and copy
   ui_common.py           Shared UI helpers and cached grid fetches
-  conserve_viz.py        Stage copy and the standalone electron HTML diagram (not currently shown on a page)
+  conserve_viz.py        Follow-the-electron stage copy, stress-level labels and fuel colors
   theme.py               Design tokens (palette, fonts, spacing, type) and the CSS they generate
   components.py          Custom HTML components styled with Tailwind (section header, block label, source badge, status pill, fuel legend) plus the section/block/stage layout helpers
   fuel_mix.py            Groups the fuel mix (small sources folded together) and draws the stacked bar
@@ -61,7 +75,7 @@ ui/                    Presentation helpers and copy
 core/                  Model and business logic (no Streamlit layout)
   load_model.py          Household "digital twin": three appliances, each with a rated power and daily routines
   home_changes.py        Reschedulable assets and routines; moves energy to a chosen window
-  impact.py              Daily cost (time-of-use rate) and CO2 (grid carbon intensity by hour)
+  impact.py              Daily cost (hourly price) and CO2 (grid carbon intensity by hour); emission factors
   optimize.py            Tries every start hour per routine; picks best by cost, CO2, or both
   contrast.py            Numbers behind the money view's commentary
   grid_state.py          One snapshot of the grid: observed demand, forecast + band, stress level, price curve
@@ -70,9 +84,14 @@ core/                  Model and business logic (no Streamlit layout)
 demand/                Demand data layer
   providers.py           EIA + Open-Meteo live provider (and the archived-forecast fetcher), with a disk cache used only as a fallback
   history.py, history/   Committed PJM hourly snapshot used to train the forecasters
-  features.py, pricing.py, stress.py, types.py
+  features.py, stress.py, types.py   Forecast features, grid-stress thresholds, shared types
+  pricing.py             Turns the fuel-cost price model's output into hourly retail $/kWh (calibrated to a published tariff)
+  fuel_costs.py          Monthly delivered fuel costs (EIA) for the price model
 forecast/              DemandForecaster interface; naive, regression and gradient-boosting models; time-split evaluation
-scripts/               download_history.py, evaluate_forecasters.py
+  fuel_mix.py            Demand -> fuel mix -> carbon intensity response
+  price_model.py         Demand -> marginal fuels -> fuel-cost price
+  service.py             The fitted models the app uses
+scripts/               Data downloads and model evaluations (listed under Scripts)
 tests/                 pytest suite
 docs/METHODS.md        Data sources, forecasting methods, validation results, limitations
 ```
@@ -116,17 +135,22 @@ The default region is PJM (which includes New Jersey). Details, checks and cavea
 
 ## How it works
 
-**Demand and price:** the hourly price is derived from the demand forecast. Forecast demand picks which fuels (gas, coal, petroleum) supply the next MW, their delivered fuel costs give an energy cost per hour, and a flat assumed adder turns that into a retail $/kWh. Emissions come from the same forecast through a measured demand-to-fuel-mix response. If forecasting fails, a fixed illustrative table is used and the page says so.
+**Demand and price:** the hourly price is derived from the demand forecast. Forecast demand picks which fuels (gas, coal, petroleum) supply the next MW, their delivered fuel costs give an energy cost per hour, and the result is scaled to a published Maryland (BGE) time-of-use tariff gap to give a retail $/kWh. Emissions come from the same forecast through a measured demand-to-fuel-mix response. If forecasting fails, a fixed illustrative table is used and the page says so.
 
 **Forecasting:** the forecasters are trained on the committed PJM history (`demand/history/pjm_hourly.csv`). At run time they use recent observed demand plus Open-Meteo's temperature forecast for each hour being predicted, so forecast weather does feed the live predictions. Temperature is the simple average of six PJM-area cities (Newark, Philadelphia, Washington, Pittsburgh, Columbus, Chicago), each weighted equally and not by how much electricity it represents. They predict up to 168 hours ahead with a 90% uncertainty band.
 
 **Optimizer:** for each routine, it keeps the run length the same and tries all 24 start hours, scoring each on the day's forecast-driven price and carbon curves. Cheapest minimizes cost, Cleanest minimizes CO2, and Balanced weighs both relative to the naive schedule.
 
+**Personalization and data:** there is none. The household is one fixed model home (three appliances with assumed routines), so every user sees the same recommendation for the same grid state. The inputs are PJM hourly demand (EIA, 1 to 2 hours behind), Open-Meteo's temperature forecast, PJM's fuel mix (about a day behind), EIA's monthly fuel costs and a published BGE tariff gap; the page names which price and carbon sources it is using and whether any are stand-ins. Real-time here means hourly, not sub-hourly: EIA publishes demand hourly, and the app refreshes hourly.
+
+**Checks:** each schedule the optimizer returns was re-derived by brute force over every start hour and matches; total kWh never changes when a routine moves (tested); emission factors are EIA's published coefficients times EIA heat rates.
+
 ## Limitations
 
-- Electricity rates are **modelled**, not tied to a real utility: forecast-driven fuel cost plus an assumed flat adder (see docs/ASSUMPTIONS.md). Per-fuel CO2 factors are EIA's published coefficients times EIA's average heat rates (see METHODS). So the dollar and CO2 figures are **modeled, not metered**: they come from modeled appliance schedules, a modelled rate and average grid emissions, not from a smart meter or a real bill. Read them as the relative effect of moving a load.
+- Electricity rates are **modelled**, not tied to a real utility: the hours' order and day-to-day swing come from a forecast-driven fuel-cost model, scaled to one published BGE time-of-use tariff (see docs/ASSUMPTIONS.md). Per-fuel CO2 factors are EIA's published coefficients times EIA's average heat rates (see METHODS). So the dollar and CO2 figures are **modeled, not metered**: they come from modeled appliance schedules, a modelled rate and average grid emissions, not from a smart meter or a real bill. Read them as the relative effect of moving a load.
 - The carbon signal is the **average** CO2 intensity of PJM's own fuel mix, not marginal emissions. Hours of today that have already happened use the observed mix; the rest use yesterday's observed mix moved by a measured demand response to today's forecast demand (gas and coal take most extra demand; see METHODS for the test). It counts direct stack emissions only, and leaves out the few percent of generation ("other", storage) with no published factor. If the forecast-adjusted curve is unavailable, it falls back to the last 24 hours' mix.
-- Demand forecasts are tested on archived day-ahead weather forecasts (and, as an optimistic bound, on observed weather). With forecast weather the gradient-boosting model's error is <!--v:gbm_forecast_mape-->3.36<!--/v-->% against PJM's own <!--v:pjm_mape-->3.48<!--/v-->%, but PJM is better at peak hours. The forecast's 90% band under-covers (about <!--v:coverage_pct_range-->69-81%<!--/v-->) on the 2025-26 test period because PJM load has been growing. See [docs/METHODS.md](docs/METHODS.md) for results and limits.
+- Demand forecasts are tested on archived day-ahead weather forecasts (and, as an optimistic bound, on observed weather). With forecast weather the gradient-boosting model's error is 3.36% against PJM's own 3.48%, but PJM is better at peak hours. The forecast's 90% band under-covers (about 69-81%) on the 2025-26 test period because PJM load has been growing. See [docs/METHODS.md](docs/METHODS.md) for results and limits.
+- **Second-order effects (herding).** The app treats the grid as unaffected by its users (a price-taker assumption). If many users get the same recommendation, they pile into the same cheap, clean hours and move the peak instead of flattening it, as route-recommenders can do to traffic. A one-off test on the model, in which every home takes the Cheapest schedule and the price model is re-run on the changed demand: on Sept 1, 2026, each million homes shifts about 4.1 GW of load; the per-home saving falls from $1.66 a day (no one else shifts) to $1.48 at 1 million homes, $0.42 at 5 million and below zero at 10 million. On Jul 3, 2026 it is below zero by 5 million homes, and at 10 million the day's peak moves to 1 PM and rises from 144.5 to 162.7 GW. This is a worst case (everyone picks the same schedule, carbon not re-modelled), but it is why a real deployment would need a global optimisation across users, for example staggering recommended windows or a shared capacity limit per hour. The app does not do that.
 - Rescheduling **moves** energy use; it doesn't reduce total kWh. Savings are in cost and CO2.
 - The money view's monthly and yearly figures just multiply one day by 30 or 365.
 - The money view uses the static price table (it illustrates the status quo).

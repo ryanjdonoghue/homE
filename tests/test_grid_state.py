@@ -36,3 +36,13 @@ def test_price_curve_is_priced_from_forecast_demand(state):
 
 def test_summer_peak_is_in_the_afternoon_or_evening(state):
     assert any(13 <= h <= 21 for h in state.peak_hours)
+
+
+@pytest.mark.parametrize("day", ["2025-11-02", "2026-03-08"])  # the 25-hour and the 23-hour day
+def test_clock_change_days_still_give_a_full_24_hour_curve(day):
+    history = load_history()
+    model = GradientBoostingForecaster(max_iter=60).fit(history.loc[history.index < pd.Timestamp("2025-01-01", tz="UTC")])
+    cal = history.loc[(history.index >= pd.Timestamp("2024-06-01", tz="UTC")) & (history.index < pd.Timestamp("2025-01-01", tz="UTC"))]
+    model.calibrate(history.loc[history.index >= pd.Timestamp("2024-05-01", tz="UTC")], cal.index)
+    state = build_grid_state(HistoryProvider(), model, now=pd.Timestamp(day, tz="UTC") + pd.Timedelta(hours=10), rate_fn=get_default_rate_fn())
+    assert len(state.demand_by_hour) == 24 and len(state.rates) == 24 and min(state.rates) > 0

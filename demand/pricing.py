@@ -14,9 +14,10 @@ from demand.features import local_calendar
 
 
 def hourly_profile(point_mw: pd.Series, tz: str) -> list[float]:
-    """24 local-hour-of-day values (mean if the series spans more than one day)."""
+    """24 local-hour-of-day values (mean if the series spans more than one day; on a clock-change day the repeated
+    hour is averaged and the one skipped hour is interpolated from its neighbours)."""
     hours = local_calendar(point_mw.index, tz)["hour"].to_numpy()
-    grouped = point_mw.groupby(hours).mean().reindex(range(24))
+    grouped = point_mw.groupby(hours).mean().reindex(range(24)).interpolate(limit=1, limit_direction="both")
     if grouped.isna().any():
         raise ValueError("demand series does not cover all 24 local hours")
     return grouped.tolist()

@@ -10,17 +10,27 @@ The app has three pages, in story order: see the grid, plan a day, then see what
 
 ## Why this exists: a peak day
 
-On a hot summer day, the cheapest schedule and the cleanest schedule are different schedules. Sept 1, 2026 (PJM peak demand 144.6 GW), all three appliances, one day:
+On a hot summer day, the cheapest schedule and the cleanest schedule are different schedules. Sept 1, 2026 (PJM peak demand 143.5 GW), all three appliances, one day:
 
 | Schedule | Money saved per day | CO2 avoided per day | Grid demand when it runs |
 |---|---|---|---|
-| Cheapest | $1.66 | 0.52 lb | 107.0 GW |
-| Balanced | $1.55 | 1.06 lb | 108.7 GW |
-| Cleanest | $0.78 | 1.16 lb | 118.9 GW |
+| Cheapest | $1.67 | 0.51 lb | 106.0 GW |
+| Balanced | $1.57 | 1.05 lb | 107.6 GW |
+| Cleanest | $0.81 | 1.20 lb | 118.0 GW |
 
-Following the bill-only schedule gives up 0.65 lb of CO2 a day against the cleanest one, in return for $0.87 more a day. Over a year (348 days from Dec 2025 to mid-Nov 2026, scaled to 365), the cheapest schedule saves about $430 and avoids about 95 lb of CO2; the cleanest saves about $151 and avoids about 418 lb. Choosing clean costs about $279 a year for about 323 lb of extra CO2 avoided. On 116 of those 348 days, the cheapest schedule emits more CO2 than the naive one (31 of 92 summer days), and on 340 of 348 days the cleanest schedule runs when the grid is busier. The app lets the user make that choice; it never imposes it.
+Following the bill-only schedule gives up 0.69 lb of CO2 a day against the cleanest one, in return for $0.85 more a day.
 
-These are one-off model runs on the committed history, not what the app shows today: each day is a 6 AM local snapshot, the forecaster had not seen those days in training, and every figure is relative to the assumed naive schedule and price in [docs/ASSUMPTIONS.md](docs/ASSUMPTIONS.md). Emissions are average, not marginal, and nothing here is metered.
+Over the year Nov 1, 2025 to Oct 31, 2026 (all 365 days), one 6 AM snapshot per day, nothing scaled:
+
+| Schedule | Money saved per year | CO2 avoided per year |
+|---|---|---|
+| Cheapest | $412 | 103 lb |
+| Balanced | $328 | 339 lb |
+| Cleanest | $157 | 426 lb |
+
+Choosing clean over cheap costs about $255 a year for about 323 lb of extra CO2 avoided. Balanced keeps about 80% of the cheapest schedule's savings and about 80% of the cleanest schedule's CO2. On 119 of the 365 days the cheapest schedule emits more CO2 than the naive one (36 of 92 summer days), and on 358 of 365 days the cleanest schedule runs when the grid is busier. The app lets the user make that choice; it never imposes it.
+
+These are one-off model runs on the committed history, not what the app shows today. The demand forecaster was trained only on data before Nov 1, 2025, so every day is out of sample (the price and carbon response models are fitted on all the committed history, including that year). Every figure is relative to the assumed naive schedule and price in [docs/ASSUMPTIONS.md](docs/ASSUMPTIONS.md). Emissions are average, not marginal, and nothing here is metered.
 
 ## Forecast accuracy
 
@@ -167,7 +177,7 @@ The default region is PJM (which includes New Jersey). Details, checks and cavea
 - Electricity rates are **modelled**, not tied to a real utility: the hours' order and day-to-day swing come from a forecast-driven fuel-cost model, scaled to one published BGE time-of-use tariff (see docs/ASSUMPTIONS.md). Per-fuel CO2 factors are EIA's published coefficients times EIA's average heat rates (see METHODS). So the dollar and CO2 figures are **modeled, not metered**: they come from modeled appliance schedules, a modelled rate and average grid emissions, not from a smart meter or a real bill. Read them as the relative effect of moving a load.
 - The carbon signal is the **average** CO2 intensity of PJM's own fuel mix, not marginal emissions. Hours of today that have already happened use the observed mix; the rest use yesterday's observed mix moved by a measured demand response to today's forecast demand (gas and coal take most extra demand; see METHODS for the test). It counts direct stack emissions only, and leaves out the few percent of generation ("other", storage) with no published factor. If the forecast-adjusted curve is unavailable, it falls back to the last 24 hours' mix.
 - Demand forecasts are tested on archived day-ahead weather forecasts (and, as an optimistic bound, on observed weather), over the most recent full year. With forecast weather the gradient-boosting model's error is 3.75% against PJM's own 3.50%, and PJM is better at peak hours (3.30% vs 4.41%). The forecast's 90% band covers only about 73% of hours because PJM load has been growing faster than the model learned. See [docs/METHODS.md](docs/METHODS.md) for results and limits.
-- **Second-order effects (herding).** The app treats the grid as unaffected by its users (a price-taker assumption). If many users get the same recommendation, they pile into the same cheap, clean hours and move the peak instead of flattening it, as route-recommenders can do to traffic. A one-off test on the model, in which every home takes the Cheapest schedule and the price model is re-run on the changed demand: on Sept 1, 2026, each million homes shifts about 4.1 GW of load; the per-home saving falls from $1.66 a day (no one else shifts) to $1.48 at 1 million homes, $0.42 at 5 million and below zero at 10 million. On Jul 3, 2026 it is below zero by 5 million homes, and at 10 million the day's peak moves to 1 PM and rises from 144.5 to 162.7 GW. This is a worst case (everyone picks the same schedule, carbon not re-modelled), but it is why a real deployment would need a global optimisation across users, for example staggering recommended windows or a shared capacity limit per hour. The app does not do that.
+- **Second-order effects (herding).** The app treats the grid as unaffected by its users (a price-taker assumption). If many users get the same recommendation, they pile into the same cheap, clean hours and move the peak instead of flattening it, as route-recommenders can do to traffic. A one-off test on the model, in which every home takes the Cheapest schedule and the price model is re-run on the changed demand: on Sept 1, 2026, each million homes shifts about 4.1 GW of load; the per-home saving falls from $1.67 a day (no one else shifts) to $1.50 at 1 million homes, $0.44 at 5 million and below zero at 10 million. On Jul 3, 2026 it is below zero by 5 million homes, and at 10 million the day's peak moves to 1 PM and rises from 145.9 to 161.2 GW. This is a worst case (everyone picks the same schedule, carbon not re-modelled), but it is why a real deployment would need a global optimisation across users, for example staggering recommended windows or a shared capacity limit per hour. The app does not do that.
 - Rescheduling **moves** energy use; it doesn't reduce total kWh. Savings are in cost and CO2.
 - The money view's monthly and yearly figures just multiply one day by 30 or 365.
 - The money view uses the static price table (it illustrates the status quo).

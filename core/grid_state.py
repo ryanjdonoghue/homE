@@ -57,8 +57,9 @@ def build_grid_state(
     data.loc[data.index >= now, "demand_mw"] = np.nan  # the future is never an input
 
     forecast = forecaster.predict_frame(data, pd.date_range(now, end, freq="h", inclusive="left"), series.source)
-    local_midnight = now.tz_convert(tz).normalize().tz_convert("UTC")
-    day_index = pd.date_range(local_midnight, periods=24, freq="h")
+    local_midnight = now.tz_convert(tz).normalize()
+    next_midnight = (local_midnight + pd.Timedelta(hours=36)).normalize()  # clock-change days are 23 or 25 hours long
+    day_index = pd.date_range(local_midnight.tz_convert("UTC"), next_midnight.tz_convert("UTC"), freq="h", inclusive="left")
     day_forecast = forecaster.predict_frame(data, day_index, series.source)
 
     observed = data["demand_mw"].dropna()

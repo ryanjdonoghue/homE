@@ -71,10 +71,10 @@ def modelled_carbon_curve(
     predicted = response.predict_intensity(day, observed_demand, recent_mix.reindex(recent_mix.index.union(day.index)))
     seen = intensity_from_mix(recent_mix.reindex(day.index))  # NaN for hours EIA has not published yet
     curve = seen.where(seen.notna(), predicted).interpolate(limit=2, limit_direction="both")
-    if curve.isna().any() or len(curve) != 24:
+    if curve.isna().any():
         return None
-    by_hour = pd.Series(curve.to_numpy(), index=curve.index.tz_convert(tz).hour).sort_index()
-    return (by_hour.tolist(), int(seen.notna().sum())) if len(by_hour) == 24 else None
+    by_hour = curve.groupby(curve.index.tz_convert(tz).hour).mean().reindex(range(24)).interpolate(limit=1, limit_direction="both")
+    return (by_hour.tolist(), int(seen.notna().sum())) if not by_hour.isna().any() else None
 
 
 def build_hourly_context(

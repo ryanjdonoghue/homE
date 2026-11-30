@@ -35,7 +35,7 @@ MONEY_COMMENTARY = {
     "savings": (
         "**This is a bill number, not an energy number.** You use **{kwh:.1f} kWh** a day on the naive schedule "
         "and **{kwh:.1f} kWh** on this one: the same energy, just at a cheaper time. The savings also depend on "
-        "a modelled rate (forecast-driven fuel cost plus an assumed flat adder), and the yearly figure simply assumes every "
+        "a modelled rate (forecast-driven, scaled to one published time-of-use tariff), and the yearly figure simply assumes every "
         "day looks like today."
     ),
     "chart": (

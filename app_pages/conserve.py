@@ -7,12 +7,10 @@ from ui.conserve_viz import DISTRIBUTION_TEXT, LEVEL_LABELS, SUBSTATION_TEXT, TR
 from demand.types import REGIONS
 from ui.fuel_mix import fuel_mix_chart
 from ui.learning_cards import eligible_cards
-from core.load_model import baseline_household
 from ui.ui_common import (
     cached_grid_mix,
     cached_grid_state,
     source_badge,
-    house_walk,
     stress_chart,
 )
 
@@ -28,7 +26,6 @@ if state is None:
 
 source_badge(state)
 tz = REGIONS[state.region].timezone
-house = baseline_household()
 
 # ---- 1. Power plant -----------------------------------------------------------------------
 with stage(1, 5, "Power plant", eyebrow="United States", key="plant"):
@@ -102,19 +99,5 @@ with stage(4, 5, "Distribution", eyebrow="Local", key="distribution"):
 
 # ---- 5. Your home -------------------------------------------------------------------------
 with stage(5, 5, "Your home", eyebrow="At home", key="home"):
-    # Only the assets this app models and lets you shift, so this is a list of contributors, not a household total.
-    contributors = sorted(
-        ((change.name, change.asset_curve(house)[state.local_hour]) for _, change in house_walk()),
-        key=lambda item: item[1],
-        reverse=True,
-    )
-    with block("home-contributors", "Significant contributors right now"):
-        st.caption(
-            "The things in a home that you can move to a better time, and what each is drawing at this hour. "
-            "These are modeled typical schedules, not meter readings, and they aren't your whole home."
-        )
-        for column, (name, kw) in zip(st.columns(len(contributors)), contributors):
-            column.metric(name, f"{kw:.1f} kW")
-        if all(kw < 0.05 for _, kw in contributors):
-            st.caption("None of the three is drawing much at this hour, which is part of why they can be moved.")
+    st.write("The planner uses today's forecast to suggest when to run your EV charger, water heater and lighting.")
     st.page_link("app_pages/planner.py", label="Plan when your home uses power")

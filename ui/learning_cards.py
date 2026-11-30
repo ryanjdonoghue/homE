@@ -28,7 +28,7 @@ CARDS: tuple[Card, ...] = (
             "When many people use power at once, the grid has to call on every available plant, "
             "including expensive ones that sit idle most of the year. In this app, the price curve "
             "is derived from forecast demand: busier hours lean on costlier fuels and get higher "
-            "prices. The dollar amounts come from a fuel-cost model plus an assumed flat adder, not a real tariff."
+            "prices. The dollar amounts come from a fuel-cost model scaled to one published time-of-use tariff (BGE, Maryland), not your own utility's rates."
         ),
         sources=(
             ("EIA: Electric generators' roles vary due to daily and seasonal variation in demand",

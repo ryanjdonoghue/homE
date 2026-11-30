@@ -22,11 +22,18 @@ from ui.ui_common import (
     format_hour_range,
     format_schedule,
     house_walk,
+    delta_style,
     impact_metric,
     load_curve_chart,
     source_badge,
 )
 from ui.units import ENERGY_UNITS, POWER_UNITS, WORKED_EXAMPLE
+
+
+def _signed(change: float, fmt: str) -> str:
+    """+$0.12 for an increase, -$0.60 for a decrease, and no sign when it rounds to zero."""
+    text = fmt.format(abs(change))
+    return fmt.format(0) if round(change, 2) == 0 else f"{'+' if change > 0 else '-'}{text}"
 
 
 def asset_section(step: int, room: str, change, baseline, ctx):
@@ -73,12 +80,12 @@ def asset_section(step: int, room: str, change, baseline, ctx):
                 start_key = f"{change.name}-{segment.label}-start"
                 # Keep the run inside the routine's period (morning stays before noon, evening after).
                 start_options = segment.start_hours()
-                if st.session_state.get(start_key, segment.default_start_hour) not in start_options:
-                    st.session_state[start_key] = segment.default_start_hour
+                if st.session_state.get(start_key, segment.naive_start) not in start_options:
+                    st.session_state[start_key] = segment.naive_start
                 start_hour = st.select_slider(
                     f"{segment.label}: new start time",
                     options=start_options,
-                    value=segment.default_start_hour,
+                    value=segment.naive_start,
                     format_func=format_hour_ampm,
                     key=start_key,
                 )
@@ -100,14 +107,12 @@ def asset_section(step: int, room: str, change, baseline, ctx):
             col1.metric(
                 f"{change.name} daily cost",
                 f"${money['modified_cost_usd']:.2f}",
-                f"{-money['savings_usd']:+.2f}",
-                delta_color="inverse",
+                **delta_style(-money['savings_usd']),
             )
             col2.metric(
                 f"{change.name} daily CO2",
                 f"{co2['modified_co2_lb']:.2f} lb",
-                f"{-co2['co2_reduction_lb']:+.2f} lb",
-                delta_color="inverse",
+                **delta_style(-co2['co2_reduction_lb'], unit=" lb"),
             )
             with col3:
                 for line in analogize(co2["co2_reduction_lb"], money["savings_usd"], avg_intensity, avg_rate):
@@ -166,7 +171,7 @@ with section("grid"):
         source_badge(grid_state)
         st.caption(
             f"From here on, demand and prices are for the **{REGIONS[grid_state.region].name}** region, not the U.S. total. "
-            "Prices are modelled from today's forecast demand there (fuel costs plus an assumed flat adder), not a real tariff."
+            "Prices are modelled from today's forecast demand there (a fuel-cost model scaled to one published time-of-use tariff), not your own utility's rates."
         )
     context_caption(ctx)
 
@@ -194,14 +199,12 @@ with section("whole-house"):
         col1.metric(
             "Whole-house daily cost",
             f"${money['modified_cost_usd']:.2f}",
-            f"{-money['savings_usd']:+.2f}",
-            delta_color="inverse",
+            **delta_style(-money['savings_usd']),
         )
         col2.metric(
             "Whole-house daily CO2",
             f"{co2['modified_co2_lb']:.2f} lb",
-            f"{-co2['co2_reduction_lb']:+.2f} lb",
-            delta_color="inverse",
+            **delta_style(-co2['co2_reduction_lb'], unit=" lb"),
         )
         st.caption(KW_VS_KWH)
         for line in analogize(co2["co2_reduction_lb"], money["savings_usd"], ctx.avg_intensity, ctx.avg_rate):
@@ -214,8 +217,8 @@ with section("whole-house"):
         st.table(pd.DataFrame(
             {
                 goal: {
-                    "Daily cost saved": f"${r['money']['savings_usd']:.2f}",
-                    "Daily CO2 avoided": f"{r['co2']['co2_reduction_lb']:.2f} lb",
+                    "Daily cost change": _signed(-r["money"]["savings_usd"], "${:.2f}"),
+                    "Daily CO2 change": _signed(-r["co2"]["co2_reduction_lb"], "{:.2f} lb"),
                     "Grid demand when it runs": f"{r['grid_gw']:.1f} GW" if r["grid_gw"] is not None else "n/a",
                 }
                 for goal, r in compare.items()

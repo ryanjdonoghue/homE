@@ -14,6 +14,7 @@ from ui.ui_common import (
     format_hour_ampm,
     format_schedule,
     house_walk,
+    delta_style,
     impact_metric,
     load_curve_chart,
 )
@@ -51,8 +52,7 @@ def asset_section(step: int, room: str, change, summary: dict) -> None:
             col3.metric(
                 f"{change.name} daily bill",
                 f"${summary['cheapest_cost_usd']:.2f}",
-                f"{-summary['daily_savings_usd']:+.2f}",
-                delta_color="inverse",
+                **delta_style(-summary['daily_savings_usd']),
             )
             st.caption(f"Best schedule for your bill: {format_schedule(change, summary['starts'])}")
             for line in analogize(0.0, summary["daily_savings_usd"], summary["avg_intensity"], summary["avg_rate"]):

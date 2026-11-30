@@ -1,6 +1,6 @@
 """Provider behaviour with the network mocked: parsing, pagination, caching, degradation."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 
 import pandas as pd
 import pytest
@@ -13,7 +13,7 @@ from demand.providers import (
     fetch_eia_hourly,
     fetch_open_meteo_previous_runs,
 )
-from demand.types import REGIONS, DemandSeries, ProviderError
+from demand.types import REGIONS, ProviderError
 
 NOW = pd.Timestamp("2026-11-03 12:30", tz="UTC")
 START = pd.Timestamp("2026-11-03 00:00", tz="UTC")

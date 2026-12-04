@@ -30,7 +30,7 @@ Over the year Nov 1, 2025 to Oct 31, 2026 (all 365 days), one 6 AM snapshot per 
 
 Choosing clean over cheap costs about $255 a year for about 323 lb of extra CO2 avoided. Balanced keeps about 80% of the cheapest schedule's savings and about 80% of the cleanest schedule's CO2. On 119 of the 365 days the cheapest schedule emits more CO2 than the naive one (36 of 92 summer days), and on 358 of 365 days the cleanest schedule runs when the grid is busier. The app lets the user make that choice; it never imposes it.
 
-These are one-off model runs on the committed history, not what the app shows today. The demand forecaster was trained only on data before Nov 1, 2025, so every day is out of sample (the price and carbon response models are fitted on all the committed history, including that year). Every figure is relative to the assumed naive schedule and price in [docs/ASSUMPTIONS.md](docs/ASSUMPTIONS.md). Emissions are average, not marginal, and nothing here is metered.
+These are one-off model runs on the committed history, not what the app shows today. The demand forecaster was trained only on data before Nov 1, 2025, so every day is out of sample, but it was given the temperature that actually occurred rather than a day-ahead forecast (a small optimistic effect: 3.69% vs 3.75% error) (the price and carbon response models are fitted on all the committed history, including that year). Every figure is relative to the assumed naive schedule and price in [docs/ASSUMPTIONS.md](docs/ASSUMPTIONS.md). Emissions are average, not marginal, and nothing here is metered.
 
 ## Forecast accuracy
 

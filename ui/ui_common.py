@@ -214,7 +214,7 @@ def stress_chart(state, hours_each_side: int | None = None) -> None:
         layers.insert(0, alt.Chart(strained_hours).mark_bar(opacity=0.12, color=OKABE_ITO_VERMILLION, size=14).encode(x="time:T", y="top:Q", y2="bottom:Q"))
     st.altair_chart(alt.layer(*layers).properties(height=320), width="stretch")
     st.caption(
-        "Solid blue: forecast, with the shaded 90% band. Dashed black: observed. "
+        "Solid blue: forecast, with a shaded band calibrated to 90% (it covered about 73% of hours in testing, so it is too narrow). Dashed black: observed. "
         "Dotted horizontal lines: this month's 'elevated' (75th percentile) and 'strained' (90th) demand, from the past years' demand in the previous, current and next month."
     )
 
